@@ -12721,7 +12721,10 @@ async function likeBiliComment(comment, button) {
     }
     const liked = biliCommentLiked(comment);
     try {
-        const result = await state.api.bili_like_comment(comment.rpid, !liked);
+        // 要带上视频号：点赞接口靠它认出是哪条视频的评论，
+        // 少了它请求能发出去，但站点上什么都不会变。
+        const result = await state.api.bili_like_comment(
+            comment.rpid, !liked, biliDetail.bvid || '');
         if (!result || !result.success) {
             showToast('error', biliFailure(result, 'bili.comment_failed'));
             return;
@@ -15703,6 +15706,7 @@ function renderBangumiSourceSettings() {
         const box = bgmSrc(id);
         if (box) box.checked = !!settings[key];
     });
+    if (window.bgmSourceEnhance) window.bgmSourceEnhance.renderSettings(settings);
 }
 
 async function loadBangumiSource() {
@@ -15837,6 +15841,8 @@ function renderBangumiSourceHits() {
 
 async function openBangumiSourceHit(hit) {
     bgmSay(t('common.loading'));
+    // 记下打开的是哪一部：弹幕要靠番名去 B 站找。
+    bangumiSource.hit = hit;
     try {
         const result = await state.api.get_bangumi_rule_chapters(
             hit.url, bangumiSource.active, '');
@@ -15856,7 +15862,7 @@ function renderBangumiSourceChapters() {
     const box = bgmSrc('bgm-source-chapters');
     if (!box) return;
     box.innerHTML = '';
-    bangumiSource.chapters.forEach((chapter) => {
+    bangumiSource.chapters.forEach((chapter, index) => {
         const row = document.createElement('button');
         row.type = 'button';
         row.className = 'chip';
@@ -15864,6 +15870,9 @@ function renderBangumiSourceChapters() {
         row.title = chapter.group ? `${chapter.group} · ${chapter.url}` : chapter.url;
         row.addEventListener('click', () => playBangumiSourceChapter(chapter, row));
         box.appendChild(row);
+        if (window.bgmSourceEnhance) {
+            window.bgmSourceEnhance.decorateChapter(row, chapter, index);
+        }
     });
 }
 
@@ -15897,6 +15906,11 @@ async function playBangumiSourceChapter(chapter, row) {
                 : '';
         }
         bgmSay('');
+        // 弹幕：番剧的弹幕在 B 站上，按番名和集数找过去。
+        if (window.bgmSourceEnhance) {
+            const index = bangumiSource.chapters.indexOf(chapter);
+            window.bgmSourceEnhance.afterPlay(chapter, index < 0 ? 0 : index);
+        }
     } catch (err) {
         bgmSay(t('error.network'));
     }

@@ -180,6 +180,8 @@ class GuiBridge:
         # 都存在本地。客户端跟着设置走，所以设置改了之后这里要重建。
         self.bangumi = BangumiBridge()
         self.bangumi.set_settings(self.settings)
+        # 番剧的弹幕在 B 站上：番名 → 季 → 集这条映射要用 B 站的客户端。
+        self.bangumi.set_bilibili(self.bilibili.client)
         # Pixiv：登录走一个真正的 pixiv 登录窗口（不抓密码），成人内容按
         # 设置过滤，缩略图走媒体服务器的 /pixiv 代理。
         self.pixiv = PixivBridge(media=self.media, on_event=self._call_js)
@@ -2478,6 +2480,25 @@ class GuiBridge:
         """从剧集页取播放地址（已转成本地代理地址）。"""
         return self.bangumi.rule_streams(url, rule_name=rule_name, repo=repo)
 
+    def get_bangumi_ech_status(self) -> dict[str, Any]:
+        """ECH 能不能用：本机有没有支持 ECH 的 curl。"""
+        return self.bangumi.ech_status()
+
+    def get_bangumi_episode_danmaku(self, title: str, episode: str = "",
+                                    index: int = 0) -> dict[str, Any]:
+        """一集的弹幕。番剧的弹幕在 B 站上，按番名和集数找过去。"""
+        return self.bangumi.episode_danmaku(title, episode, index)
+
+    def enqueue_bangumi_source_episodes(self, episodes: list[dict[str, Any]],
+                                        rule_name: str = "", repo: str = "",
+                                        title: str = "",
+                                        with_danmaku: bool = True,
+                                        start: bool = True) -> dict[str, Any]:
+        """把选中的几集放进下载队列，顺手把弹幕也下下来。"""
+        return self.bangumi.enqueue_source_episodes(
+            episodes, rule_name=rule_name, repo=repo, title=title,
+            with_danmaku=with_danmaku, start=start)
+
     def get_bangumi_mirrors(self, refresh: bool = False) -> dict[str, Any]:
         """The mirror list, in the order the user put them."""
         return self.bangumi.mirrors(refresh=refresh)
@@ -3209,9 +3230,15 @@ class GuiBridge:
         """Write a Bilibili comment or a reply."""
         return self.bilibili.post_comment(bvid, content, parent_rpid=parent_rpid, root_rpid=root_rpid)
 
-    def bili_like_comment(self, rpid: str, like: bool = True) -> dict[str, Any]:
-        """Like (or unlike) a Bilibili comment."""
-        return self.bilibili.like_comment(rpid, like=like)
+    def bili_like_comment(self, rpid: str, like: bool = True,
+                          bvid: str = "") -> dict[str, Any]:
+        """Like (or unlike) a Bilibili comment.
+
+        ``bvid`` is the video the comment belongs to: the write route needs
+        the aid of that video, and without it the request goes through but
+        nothing happens on the site.
+        """
+        return self.bilibili.like_comment(rpid, like=like, oid=bvid)
 
     def get_bilibili_comment_replies(self, bvid: str, root_rpid: str,
                                     page: int = 1) -> dict[str, Any]:

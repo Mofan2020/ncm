@@ -803,7 +803,9 @@
         const liked = isCommentLiked(comment);
         if (button) button.disabled = true;
         try {
-            const result = await state.api.bili_like_comment(comment.rpid, !liked);
+            // 要带上视频号：点赞接口靠它认出是哪条视频的评论。
+            const result = await state.api.bili_like_comment(
+                comment.rpid, !liked, state.bvid || '');
             if (!result || !result.success) {
                 el('bp-status').textContent = t('bili.comment_failed');
                 return;

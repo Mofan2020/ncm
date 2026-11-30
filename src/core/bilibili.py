@@ -3588,20 +3588,55 @@ class BiliClient:
             result["message"] = "网络异常，评论发送失败，请稍后重试"
             return result
 
-    def like_comment(self, rpid: str, like: bool = True) -> dict[str, Any]:
+    def _resolve_aid(self, oid: Any) -> int:
+        """把视频号变成 aid。
+
+        ``oid`` 可以是 aid（数字或数字串），也可以是 bvid（``BV...``）。
+        评论那三个接口都要 aid：``/x/v2/reply/action`` 少了 ``oid`` 服务端
+        认不出是哪条视频的评论，点赞不会生效；``/x/v2/reply/reply`` 少了它
+        直接报参数错误。
+        """
+        if isinstance(oid, bool):
+            return 0
+        if isinstance(oid, int):
+            return max(0, oid)
+        text = str(oid or "").strip()
+        if not text:
+            return 0
+        if text.isdigit():
+            return int(text)
+        try:
+            video = self.video(text)
+        except Exception as exc:  # noqa: BLE001
+            log.warning("bilibili video lookup failed: %s (%s)", text, exc)
+            return 0
+        if not isinstance(video, dict):
+            return 0
+        return _as_int(video.get("aid"))
+
+    def like_comment(self, rpid: str, like: bool = True,
+                     oid: Any = 0) -> dict[str, Any]:
         """给一条评论点赞，或者取消点赞。
 
         ``action`` 是 1（赞）和 -1（取消赞），跟视频点赞的 1/2 不一样。
+        ``oid`` 是这条评论所属视频的 aid —— 少了它服务端不知道点赞的是哪条
+        评论，请求能发出去但什么都不会发生。可以给 aid，也可以给 bvid。
         """
         result: dict[str, Any] = {"success": False, "message": ""}
         rpid = str(rpid or "").strip()
         if not rpid:
             result["message"] = "缺少评论 ID"
             return result
+        aid = self._resolve_aid(oid)
+        if not aid:
+            result["message"] = "缺少视频号，点赞失败"
+            return result
         try:
             payload = self.post_form(
                 "/x/v2/reply/action",
                 {
+                    "oid": aid,
+                    "type": 1,
                     "rpid": rpid,
                     "action": 1 if like else -1,
                 },
@@ -3622,7 +3657,7 @@ class BiliClient:
 
     def get_comment_replies(
         self,
-        oid: int,
+        oid: Any,
         root_rpid: str,
         page: int = 1,
     ) -> dict[str, Any]:
@@ -3630,6 +3665,10 @@ class BiliClient:
 
         Uses the legacy ``/x/v2/reply/reply`` route which still uses ``pn``/``ps``
         and returns the full list of replies for a given root comment.
+
+        ``oid`` is the aid of the video the thread belongs to.  It may also be
+        the bvid — the bridge only knows the bvid, and passing that one used to
+        blow up on ``int("BV...")`` before the request was ever sent.
         """
         result: dict[str, Any] = {
             "success": False,
@@ -3638,17 +3677,17 @@ class BiliClient:
             "has_more": False,
             "message": "",
         }
-        oid = int(oid)
         root = str(root_rpid or "").strip()
         page = max(1, int(page or 1))
-        if not oid or not root:
+        aid = self._resolve_aid(oid)
+        if not aid or not root:
             result["message"] = "缺少参数"
             return result
         try:
             payload = self._get(
                 "/x/v2/reply/reply",
                 {
-                    "oid": oid,
+                    "oid": aid,
                     "type": 1,
                     "root": root,
                     "pn": page,

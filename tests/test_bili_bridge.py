@@ -135,8 +135,8 @@ class FakeClient:
         self._record("post_comment", bvid, content, parent_rpid, root_rpid)
         return {"success": True, "rpid": "99", "message": ""}
 
-    def like_comment(self, rpid, like=True) -> dict:
-        self._record("like_comment", rpid, like)
+    def like_comment(self, rpid, like=True, oid=0) -> dict:
+        self._record("like_comment", rpid, like, oid)
         return {"success": True, "message": ""}
 
     def get_comment_replies(self, oid, root_rpid, page=1) -> dict:
@@ -346,6 +346,14 @@ def test_the_folder_total_goes_out_so_the_pager_can_say_how_many_pages(bridge):
 
     assert result["total"] == 214
     assert result["has_more"] is True
+
+
+def test_liking_a_comment_carries_the_video(bridge):
+    """点赞要靠视频号认出是哪条评论，桥接层不能把它丢了。"""
+    result = bridge.like_comment("9001", True, "BV1aa")
+
+    assert result["success"] is True
+    assert bridge.client.calls[-1] == ("like_comment", ("9001", True, "BV1aa"))
 
 
 def test_the_replies_of_a_comment_go_through_the_bridge(bridge):

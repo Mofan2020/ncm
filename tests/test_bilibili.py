@@ -2322,6 +2322,28 @@ REPLY_ADD_PAYLOAD = {
 
 REPLY_ACTION_PAYLOAD = {"code": 0, "data": {}}
 
+REPLY_REPLIES_PAYLOAD = {
+    "code": 0,
+    "data": {
+        "replies": [
+            {
+                "rpid": 9102,
+                "mid": 87654321,
+                "ctime": 1755083600,
+                "like": 3,
+                "rcount": 0,
+                "root": 9001,
+                "parent": 9001,
+                "member": {"mid": 87654321, "uname": "回复的人",
+                           "avatar": "http://i0.hdslb.com/bfs/face/main.jpg",
+                           "level": 5},
+                "content": {"message": "楼中楼的一条"},
+            },
+        ],
+        "page": {"count": 1},
+    },
+}
+
 
 def make_reply_client(routes=None, default=None):
     """一个带视频信息和 WBI 密钥的假客户端。"""
@@ -2725,7 +2747,7 @@ def test_the_relations_report_a_failure_instead_of_raising():
 
 def test_like_comment_sends_action_1_to_like():
     client, session = make_reply_client({"/x/v2/reply/action": REPLY_ACTION_PAYLOAD})
-    result = client.like_comment("9001")
+    result = client.like_comment("9001", oid="BV1EHbhz6EHw")
     assert result["success"] is True
     call = [c for c in session.calls if "reply/action" in c["url"]][-1]
     assert call["method"] == "POST"
@@ -2733,17 +2755,40 @@ def test_like_comment_sends_action_1_to_like():
     # 评论点赞是 1，取消是 -1（跟视频点赞的 1/2 不一样）。
     assert call["params"]["action"] == 1
     assert call["params"]["csrf"] == "def"
+    # 少了 oid 服务端认不出是哪条视频的评论，请求发得出去但什么都不会发生。
+    assert call["params"]["oid"] == 115021136794799
+    assert call["params"]["type"] == 1
 
 
 def test_like_comment_sends_action_minus_1_to_cancel():
     client, session = make_reply_client({"/x/v2/reply/action": REPLY_ACTION_PAYLOAD})
-    assert client.like_comment("9001", like=False)["success"] is True
+    assert client.like_comment("9001", like=False, oid="BV1EHbhz6EHw")["success"] is True
     call = [c for c in session.calls if "reply/action" in c["url"]][-1]
     assert call["params"]["action"] == -1
 
 
+def test_like_comment_without_the_video_does_not_ask_the_server():
+    """没有视频号就不知道该给哪条评论点赞，别发这个请求。"""
+    client, session = make_reply_client({"/x/v2/reply/action": REPLY_ACTION_PAYLOAD})
+    result = client.like_comment("9001")
+    assert result["success"] is False
+    assert result["message"]
+    assert not [c for c in session.calls if "reply/action" in c["url"]]
+
+
+def test_get_comment_replies_takes_a_bvid():
+    """楼中楼要的是视频的 aid，bvid 也得认。"""
+    client, session = make_reply_client({"/x/v2/reply/reply": REPLY_REPLIES_PAYLOAD})
+    result = client.get_comment_replies("BV1EHbhz6EHw", "9001")
+    assert result["success"] is True
+    call = [c for c in session.calls if "reply/reply" in c["url"]][-1]
+    assert call["params"]["oid"] == 115021136794799
+    assert call["params"]["root"] == "9001"
+    assert call["params"]["type"] == 1
+
+
 def test_like_comment_reports_a_failure_instead_of_raising():
     client, _ = make_reply_client({"/x/v2/reply/action": ConnectionError("boom")})
-    result = client.like_comment("9001")
+    result = client.like_comment("9001", oid="BV1EHbhz6EHw")
     assert result["success"] is False
     assert result["message"]

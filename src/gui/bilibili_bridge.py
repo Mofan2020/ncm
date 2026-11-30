@@ -1086,16 +1086,22 @@ class BilibiliBridge:
         if result.get("success"):
             # 键是 "<bvid>|<页码>|<排序>"，按前缀扔，别把别的视频的也清了。
             self._cache.discard_prefix("comments", f"{bvid or ''}|")
+            # 楼中楼单独存了一份，不清它，新发的回复在展开的那一栏看不到。
+            self._cache.discard_prefix("comment_replies", "")
         return {"success": bool(result.get("success")),
                 "rpid": str(result.get("rpid") or ""),
                 "message": str(result.get("message") or "")}
 
-    def like_comment(self, rpid: str, like: bool = True) -> dict[str, Any]:
+    def like_comment(self, rpid: str, like: bool = True,
+                     oid: Any = 0) -> dict[str, Any]:
         """Like (or unlike) a comment."""
         result = self._call_core("like_comment", self._client.like_comment,
-                                 rpid, like)
+                                 rpid, like, oid)
         if result.get("success"):
             self._cache.discard_prefix("comments", "")
+            # 楼中楼单独存了一份，键是 "replies|<主楼rpid>|<页码>"。
+            # 不清它，展开的那几条回复点赞数不会变。
+            self._cache.discard_prefix("comment_replies", "")
         return {"success": bool(result.get("success")),
                 "message": str(result.get("message") or "")}
 

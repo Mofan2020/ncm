@@ -114,7 +114,40 @@ def _skip_field(buf: bytes, pos: int, wire_type: int) -> int:
         return pos + length
     if wire_type == 5:  # 32 位定长
         return pos + 4
+    if wire_type == 3:  # 老式 group 开始
+        return _skip_group(buf, pos)
+    if wire_type == 4:  # group 结束，外层已经数过配对
+        return pos
     raise ValueError(f"不支持的 wire type: {wire_type}")
+
+
+def _skip_group(buf: bytes, pos: int) -> int:
+    """跳过一个 group（wire type 3），找到配对的结束 group（wire type 4）。
+
+    B 站的错误回答里就有这种老字段：段号不对时它回 46 字节，里面是一个
+    group。旧代码遇到它就抛异常，整段弹幕一条都读不出来，界面上显示成
+    「这个视频没有弹幕」——其实是请求错了，不是没有。
+    """
+    depth = 1
+    while pos < len(buf) and depth:
+        key, pos = _read_varint(buf, pos)
+        wire = key & 0x07
+        if wire == 3:
+            depth += 1
+        elif wire == 4:
+            depth -= 1
+        elif wire == 0:
+            _, pos = _read_varint(buf, pos)
+        elif wire == 1:
+            pos += 8
+        elif wire == 2:
+            length, pos = _read_varint(buf, pos)
+            pos += length
+        elif wire == 5:
+            pos += 4
+        else:
+            raise ValueError(f"不支持的 wire type: {wire}")
+    return pos
 
 
 def _parse_dm_elem(buf: bytes) -> dict[str, Any]:
@@ -173,6 +206,32 @@ def _parse_dm_elems(buf: bytes) -> list[dict]:
     return elems
 
 
+def _parse_dm_view(buf: bytes) -> dict[int, Any]:
+    """把一条 protobuf 的顶层字段读成 ``{字段号: 值}``。
+
+    长度前缀的字段存原始字节，varint 字段存整数。
+    """
+    out: dict[int, Any] = {}
+    pos = 0
+    try:
+        while pos < len(buf):
+            key, pos = _read_varint(buf, pos)
+            field = key >> 3
+            wire_type = key & 0x07
+            if wire_type == 0:
+                value, pos = _read_varint(buf, pos)
+                out[field] = value
+            elif wire_type == 2:
+                length, pos = _read_varint(buf, pos)
+                out[field] = buf[pos:pos + length]
+                pos += length
+            else:
+                pos = _skip_field(buf, pos, wire_type)
+    except ValueError as exc:  # noqa: BLE001 - 半截 protobuf 也照样能用
+        log.warning("弹幕 protobuf 解析中断: %s", exc)
+    return out
+
+
 def _normalize(elem: dict[str, Any]) -> dict[str, Any]:
     """把一条 ``DmElem`` 变成前端能直接用的形状。"""
     elem_id = str(elem.get("idStr") or elem.get("id") or "")
@@ -220,6 +279,13 @@ def mask_allows(mask: dict, item: dict) -> bool:
 class BiliDanmaku:
     """读、发、筛 B站弹幕。"""
 
+    #: B 站把一段视频按 6 分钟切成一段弹幕。
+    SEGMENT_SECONDS = 360
+
+    #: 拿不到视频时长时的段数上限。真视频没有 100 段那么长的，
+    #: 这个上限只是防住「服务器一直回有内容的段」时读个没完。
+    MAX_SEGMENTS = 100
+
     def __init__(self, client: Any) -> None:
         self._client = client
         self._buvid3 = ""
@@ -238,6 +304,9 @@ class BiliDanmaku:
             log.warning("bilibili danmaku request failed: %s (%s)", path, exc)
             return None
         status = getattr(response, "status_code", 200)
+        if status == 304:
+            # 后面没有段了。B 站用 304 表示「没有更多」，不是出错。
+            return b""
         if status != 200:
             log.warning("bilibili danmaku request %s answered HTTP %s", path, status)
             return None
@@ -268,19 +337,53 @@ class BiliDanmaku:
         return body if isinstance(body, dict) else None
 
     def _dm_view(self, cid: int) -> tuple[int, dict]:
-        """取分段数量和用户的弹幕屏蔽设置。"""
-        body = self._get_json(DM_VIEW_PATH, {"oid": int(cid)})
-        if not body or body.get("code") != 0:
+        """取分段长度和用户的弹幕屏蔽设置。
+
+        ``/x/v2/dm/web/view`` 现在回的是 **protobuf**，不是 JSON —— 老早的
+        ``dm_mask`` 那个 JSON 字段没有了，这个接口只剩分段长度和站点公告。
+        所以屏蔽设置这里拿不到，过滤交给应用自己的设置项。
+        """
+        raw = self._get_bytes(DM_VIEW_PATH, {"oid": int(cid), "type": 1})
+        if not raw:
             return 0, {}
-        data = body.get("data")
-        if not isinstance(data, dict):
-            return 0, {}
+        fields = _parse_dm_view(raw)
+        segment_ms = 0
+        blob = fields.get(4)
+        if isinstance(blob, bytes | bytearray):
+            inner = _parse_dm_view(bytes(blob))
+            value = inner.get(1)
+            if isinstance(value, int):
+                segment_ms = value
+        return segment_ms, {}
+
+    def _video_info(self, bvid: str) -> dict[str, Any]:
+        """取一次视频信息：cid 和时长都在里面。"""
         try:
-            segments = int(data.get("segs") or 0)
+            video = self._client.video(bvid)
+        except Exception as exc:  # noqa: BLE001
+            log.warning("bilibili video lookup failed: %s (%s)", bvid, exc)
+            return {}
+        return video if isinstance(video, dict) else {}
+
+    def _segment_count(self, info: dict[str, Any], segment_ms: int = 0) -> int:
+        """这个视频有几段弹幕。
+
+        B 站把视频按 6 分钟切一段，``segment_index`` 从 **1** 开始。从 0 开始
+        那一段回的是 46 字节的 group 错误回答，读出来一条弹幕都没有，界面
+        上显示成「这个视频没有弹幕」——是请求错了，不是真的没有。
+
+        拿不到时长就返回 0，意思是「读到空段为止」。
+        """
+        seconds = self.SEGMENT_SECONDS
+        if segment_ms > 0:
+            seconds = max(1, segment_ms // 1000)
+        try:
+            duration = int(info.get("duration") or 0)
         except (TypeError, ValueError):
-            segments = 0
-        mask = data.get("dm_mask")
-        return segments, (mask if isinstance(mask, dict) else {})
+            duration = 0
+        if duration <= 0:
+            return 0
+        return max(1, (duration + seconds - 1) // seconds)
 
     def _resolve_cid(self, bvid: str, cid: int) -> int:
         if cid:
@@ -308,43 +411,58 @@ class BiliDanmaku:
         if not bvid:
             return {"success": False, "items": [], "count": 0, "mask": {},
                     "message": "视频 id 是空的"}
-        cid = self._resolve_cid(bvid, cid)
+        info = self._video_info(bvid)
+        if not cid:
+            try:
+                cid = int(info.get("cid") or 0)
+            except (TypeError, ValueError):
+                cid = 0
         if not cid:
             return {"success": False, "items": [], "count": 0, "mask": {},
                     "message": "拿不到这个视频的分 P 信息"}
 
         mask: dict = {}
-        if not segments:
-            segments, mask = self._dm_view(cid)
         try:
-            segments = int(segments)
+            segments = int(segments or 0)
         except (TypeError, ValueError):
             segments = 0
         if segments <= 0:
-            segments = 1
+            segments = self._segment_count(info)
 
         items: list[dict] = []
         failed = 0
-        for index in range(segments):
+        index = 1
+        while True:
             raw = self._get_bytes(DM_SEG_PATH, {
                 "type": 1,
                 "oid": cid,
+                # 段号从 1 开始。从 0 开始拿到的是 B 站的错误回答。
                 "segment_index": index,
             })
             if raw is None:
                 failed += 1
-                continue
-            for elem in _parse_dm_elems(raw):
-                items.append(_normalize(elem))
+                if failed >= 2:
+                    # 连着两段都取不到：网络或签名出了问题，别再刷了。
+                    break
+            else:
+                failed = 0
+                if not raw:
+                    # 这一段是空的：后面没有了。
+                    break
 
-        if failed == segments:
-            # 每一段都取不到：多半是网络或签名出了问题，不是「没有弹幕」。
+                for elem in _parse_dm_elems(raw):
+                    items.append(_normalize(elem))
+
+            index += 1
+            if segments and index > segments:
+                break
+            if not segments and index > self.MAX_SEGMENTS:
+                break
+
+        if not items and failed:
+            # 一段都没取到：多半是网络或签名出了问题，不是「没有弹幕」。
             return {"success": False, "items": [], "count": 0, "mask": mask,
                     "message": "弹幕读取失败，请稍后再试"}
-
-        if not items and not mask:
-            # 一条都没有时再问一次屏蔽设置，前端要用它画筛选器。
-            _, mask = self._dm_view(cid)
 
         items.sort(key=lambda entry: (entry["time"], entry["time_stamp"]))
         return {

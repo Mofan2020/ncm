@@ -77,6 +77,16 @@ def dm_elem(id_: int = 1, progress: int = 0, mode: int = 1, fontsize: int = 25,
     return body
 
 
+def field_group(number: int, payload: bytes = b"") -> bytes:
+    """field ``number``，wire type 3（老式 group 开始）。
+
+    B 站的错误回答里就有这种字段：段号不对时它回 46 字节，里面是一个
+    group。解析器遇到它不能整个停下来。
+    """
+    return (enc_varint((number << 3) | 3) + payload
+            + enc_varint((number << 3) | 4))
+
+
 def dm_message(*elems: bytes, extra: bytes = b"") -> bytes:
     """顶层消息：repeated DmElem elems = 1。
 
@@ -227,15 +237,12 @@ def test_parse_dm_elems_survives_garbage():
 
 
 def test_danmaku_requests_every_segment_and_merges_them():
-    seg0 = FakeResponse(content=dm_message(dm_elem(id_=1, progress=1000,
+    seg1 = FakeResponse(content=dm_message(dm_elem(id_=1, progress=1000,
                                                     content="第一段")))
-    seg1 = FakeResponse(content=dm_message(dm_elem(id_=2, progress=2000,
+    seg2 = FakeResponse(content=dm_message(dm_elem(id_=2, progress=2000,
                                                     content="第二段")))
-    view = FakeResponse({"code": 0, "data": {"segs": 2,
-                                             "dm_mask": {"area": {"all": False}}}})
-    session = FakeSession({"/x/v2/dm/web/seg.so": [seg0, seg1],
-                           "/x/v2/dm/web/view": view})
-    client = FakeClient(session, video={"cid": 999})
+    session = FakeSession({"/x/v2/dm/web/seg.so": [seg1, seg2]})
+    client = FakeClient(session, video={"cid": 999, "duration": 400})
     dm = BiliDanmaku(client)
 
     payload = dm.danmaku("BV1xx411c7mD")
@@ -244,12 +251,63 @@ def test_danmaku_requests_every_segment_and_merges_them():
     assert payload["count"] == 2
     assert [item["text"] for item in payload["items"]] == ["第一段", "第二段"]
     assert payload["items"][0]["time"] == 1.0
-    assert payload["mask"] == {"area": {"all": False}}
 
     seg_calls = [call for call in session.calls if "seg.so" in call["url"]]
-    assert [call["params"]["segment_index"] for call in seg_calls] == [0, 1]
+    # 段号从 1 开始。从 0 开始拿到的是 B 站的错误回答，读出来一条都没有。
+    assert [call["params"]["segment_index"] for call in seg_calls] == [1, 2]
     assert all(call["params"]["oid"] == 999 for call in seg_calls)
     assert all(call["params"]["type"] == 1 for call in seg_calls)
+
+
+def test_danmaku_never_asks_for_segment_zero():
+    """段号 0 是 B 站的错误回答，一条弹幕都读不出来。"""
+    seg = FakeResponse(content=dm_message(dm_elem(id_=1, content="只有一段")))
+    session = FakeSession({"/x/v2/dm/web/seg.so": seg})
+    dm = BiliDanmaku(FakeClient(session, video={"cid": 5, "duration": 100}))
+
+    dm.danmaku("BV1xx411c7mD")
+
+    seg_calls = [call for call in session.calls if "seg.so" in call["url"]]
+    assert seg_calls
+    assert 0 not in [call["params"]["segment_index"] for call in seg_calls]
+
+
+def test_danmaku_counts_the_segments_by_the_video_duration():
+    """B 站按 6 分钟切一段，段数按时长算。"""
+    seg = FakeResponse(content=dm_message(dm_elem(id_=1, content="一段")))
+    session = FakeSession({"/x/v2/dm/web/seg.so": seg})
+    dm = BiliDanmaku(FakeClient(session, video={"cid": 5, "duration": 4256}))
+
+    dm.danmaku("BV1xx411c7mD")
+
+    seg_calls = [call for call in session.calls if "seg.so" in call["url"]]
+    # 4256 秒 = 71 分钟 = 12 段（每段 6 分钟）。
+    assert [call["params"]["segment_index"] for call in seg_calls] == list(range(1, 13))
+
+
+def test_danmaku_stops_at_an_empty_segment():
+    """B 站用 304 表示「后面没有了」，那之后不该再问。"""
+    first = FakeResponse(content=dm_message(dm_elem(id_=1, content="有的")))
+    empty = FakeResponse(content=b"", status_code=304)
+    session = FakeSession({"/x/v2/dm/web/seg.so": [first, empty]})
+    dm = BiliDanmaku(FakeClient(session, video={"cid": 5}))
+
+    payload = dm.danmaku("BV1xx411c7mD")
+
+    assert payload["success"] is True
+    assert payload["count"] == 1
+    seg_calls = [call for call in session.calls if "seg.so" in call["url"]]
+    assert len(seg_calls) == 2
+
+
+def test_parse_dm_elems_survives_a_group_field():
+    """B 站的错误回答里有一个 group 字段，解析器不能整个停下来。"""
+    raw = dm_message(
+        dm_elem(id_=1, content="真的那条"),
+        extra=field_group(15, b"\x08\x01"),
+    )
+    elems = _parse_dm_elems(raw)
+    assert [elem["content"] for elem in elems] == ["真的那条"]
 
 
 def test_danmaku_uses_the_given_cid_and_segment_count():
@@ -266,10 +324,10 @@ def test_danmaku_uses_the_given_cid_and_segment_count():
     assert session.calls[0]["params"]["oid"] == 555
 
 
-def test_danmaku_carries_the_user_mask_even_without_danmaku():
-    view = FakeResponse({"code": 0, "data": {"segs": 1, "dm_mask": {"color": [1]}}})
+def test_danmaku_without_any_item_says_so():
+    """一条都没有要说清楚是「没有弹幕」，不是失败。"""
     empty = FakeResponse(content=b"")
-    session = FakeSession({"/x/v2/dm/web/seg.so": empty, "/x/v2/dm/web/view": view})
+    session = FakeSession({"/x/v2/dm/web/seg.so": empty})
     client = FakeClient(session, video={"cid": 7})
     dm = BiliDanmaku(client)
 
@@ -277,7 +335,8 @@ def test_danmaku_carries_the_user_mask_even_without_danmaku():
 
     assert payload["success"] is True
     assert payload["items"] == []
-    assert payload["mask"] == {"color": [1]}
+    assert payload["count"] == 0
+    assert payload["message"]
 
 
 def test_danmaku_reports_failure_without_a_cid():
@@ -453,12 +512,13 @@ def test_visible_reads_and_filters():
         dm_elem(id_=2, progress=5000, mode=4, content="第二"),
     ))
     session = FakeSession({"/x/v2/dm/web/seg.so": seg})
-    dm = BiliDanmaku(FakeClient(session, video={"cid": 42}))
+    # 时长要给出：拿不到时长就只能一段一段读到空段为止。
+    dm = BiliDanmaku(FakeClient(session, video={"cid": 42, "duration": 100}))
     items = dm.visible("BV1xx411c7mD", modes=[4])
     assert [item["text"] for item in items] == ["第二"]
 
 
 def test_visible_returns_an_empty_list_on_failure():
     session = FakeSession(default=RuntimeError("network down"))
-    dm = BiliDanmaku(FakeClient(session, video={"cid": 42}))
+    dm = BiliDanmaku(FakeClient(session, video={"cid": 42, "duration": 100}))
     assert dm.visible("BV1xx411c7mD") == []
