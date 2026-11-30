@@ -42,10 +42,13 @@ class BangumiBridge:
         client: BangumiClient | None = None,
         store: BangumiStore | None = None,
         cache: BangumiCache | None = None,
+        bili_client: Any = None,
     ) -> None:
         self._client = client
         self._store = store
         self._cache = cache
+        self._bili_client = bili_client
+        self._danmaku: Any = None
         self._downloader: BangumiDownloader | None = None
         self._queue: BangumiDownloadQueue | None = None
         self._settings: Any = None
@@ -54,6 +57,14 @@ class BangumiBridge:
     def set_settings(self, settings: Any) -> None:
         """Hand the settings over so the client can follow the config."""
         self._settings = settings
+
+    def set_bilibili(self, client: Any) -> None:
+        """Hand over the Bilibili client.
+
+        番剧的弹幕在 B 站上，映射（番名 → 季 → 集）要用它的搜索和选集接口。
+        """
+        self._bili_client = client
+        self._danmaku = None
 
     def reload(self) -> None:
         """Throw away the client and the downloader.
@@ -96,8 +107,21 @@ class BangumiBridge:
             interval = float(getattr(cfg, "request_interval", 1.0) or 1.0)
             verify = not bool(getattr(cfg, "skip_ssl_verify", False))
             self._client = BangumiClient(
-                f"https://{host}", min_interval=interval, verify=verify)
+                f"https://{host}", min_interval=interval, verify=verify,
+                ech_enabled=bool(getattr(cfg, "ech_enabled", False)),
+                ech_curl=str(getattr(cfg, "ech_curl", "") or ""))
         return self._client
+
+    @property
+    def danmaku(self) -> Any:
+        """弹幕那一头。没接 B 站客户端时是空的。"""
+        if self._danmaku is None:
+            if self._bili_client is None:
+                return None
+            from src.core.bangumi_danmaku import BangumiDanmaku
+
+            self._danmaku = BangumiDanmaku(self._bili_client)
+        return self._danmaku
 
     @property
     def downloader(self) -> BangumiDownloader:
@@ -311,7 +335,9 @@ class BangumiBridge:
 
         def produce() -> list[dict[str, Any]]:
             fetched = BangumiClient.fetch_mirrors(
-                verify=not bool(getattr(cfg, "skip_ssl_verify", False)))
+                verify=not bool(getattr(cfg, "skip_ssl_verify", False)),
+                ech_enabled=bool(getattr(cfg, "ech_enabled", False)),
+                ech_curl=str(getattr(cfg, "ech_curl", "") or ""))
             return fetched or BangumiClient.built_in_mirrors()
 
         mirrors = self.cache.remember("mirrors", key, produce) or []
@@ -382,7 +408,8 @@ class BangumiBridge:
                          *, start: bool = True) -> dict[str, Any]:
         """把一批资源链接放进下载队列。
 
-        每个元素是 ``{"url": ..., "filename": ..., "label": ...}``。
+        每个元素是 ``{"url": ..., "filename": ..., "label": ...}``，还可以带
+        ``"danmaku"``（这一集的弹幕，下完跟着片子一起落盘）。
         队列一次只下一个——资源站是第三方站点，不能轰炸。
         """
         items = urls if isinstance(urls, list) else []
@@ -390,15 +417,135 @@ class BangumiBridge:
         for item in items:
             if not isinstance(item, dict):
                 continue
+            danmaku = item.get("danmaku")
             result = self.queue.enqueue(
                 str(item.get("url") or ""),
                 str(item.get("filename") or ""),
-                str(item.get("label") or ""))
+                str(item.get("label") or ""),
+                danmaku if isinstance(danmaku, list) else None)
             if result.get("success"):
                 added += 1
         if start and added:
             self.queue.start()
         return {"success": True, "added": added, "skipped": len(items) - added}
+
+    # -------------------------------------------------------------- 弹幕
+    def episode_danmaku(self, title: str, episode: str = "",
+                        index: int = 0) -> dict[str, Any]:
+        """一集的弹幕。
+
+        番剧的弹幕在 B 站上，所以这里按番名去 B 站找那一季，再按集数对上。
+        找不到就是找不到——``success`` 为假，``message`` 说原因。
+        """
+        helper = self.danmaku
+        if helper is None:
+            return {"success": False, "items": [], "count": 0,
+                    "message": "没有接上 B 站，取不了弹幕"}
+        try:
+            return helper.danmaku(title, episode, index)
+        except Exception as exc:  # noqa: BLE001 - 网络错误一律降级
+            log.warning("bangumi 弹幕失败: %s", exc)
+            return {"success": False, "items": [], "count": 0, "message": str(exc)}
+
+    def enqueue_source_episodes(
+        self,
+        episodes: list[dict[str, Any]],
+        *,
+        rule_name: str = "",
+        repo: str = "",
+        title: str = "",
+        with_danmaku: bool = True,
+        start: bool = True,
+    ) -> dict[str, Any]:
+        """把选中的几集放进下载队列（规则播放源那一栏的多选）。
+
+        每个元素是 ``{"url": 剧集页, "title": 集名, "index": 第几集}``。
+        每一集都要先去找播放地址，所以这一步会发不少请求——慢是慢，但
+        队列一次只下一个，不会轰炸那些站点。
+
+        ``with_danmaku`` 开着时顺手把 B 站上的弹幕也拉下来，弹幕取不到
+        不影响视频下载。
+        """
+        from src.core.bangumi_download import build_episode_filename
+        from src.core.bangumi_rules import RuleError
+        from src.core.bangumi_source import FetchError, resolve_streams
+
+        items = episodes if isinstance(episodes, list) else []
+        if not items:
+            return {"success": True, "added": 0, "skipped": 0, "failed": 0,
+                    "problems": []}
+
+        cfg = self._cfg()
+        patterns = list(getattr(cfg, "stream_patterns", []) or []) if cfg else []
+
+        try:
+            rule = self._load_rule(rule_name=rule_name, repo=repo)
+        except RuleError as exc:
+            return {"success": False, "error_key": "bangumi.rule_unusable",
+                    "detail": str(exc)}
+
+        fetcher = self._source_fetcher()
+        added = 0
+        failed = 0
+        problems: list[str] = []
+        danmaku_hits = 0
+
+        for position, item in enumerate(items):
+            if not isinstance(item, dict):
+                continue
+            page_url = str(item.get("url") or "").strip()
+            if not page_url:
+                failed += 1
+                continue
+            episode_title = str(item.get("title") or "").strip()
+            try:
+                index = int(item.get("index", position))
+            except (TypeError, ValueError):
+                index = position
+            try:
+                streams = resolve_streams(rule, page_url, fetcher,
+                                          patterns=patterns or None)
+            except FetchError as exc:
+                failed += 1
+                problems.append(f"{episode_title or page_url}: {exc}")
+                continue
+            except Exception as exc:  # noqa: BLE001
+                failed += 1
+                problems.append(f"{episode_title or page_url}: {exc}")
+                continue
+            if not streams:
+                failed += 1
+                problems.append(f"{episode_title or page_url}: 找不到播放地址")
+                continue
+
+            stream = streams[0]
+            filename = build_episode_filename(title, episode_title,
+                                              _extension_of(stream.url))
+            danmaku: list[dict[str, Any]] = []
+            if with_danmaku and title:
+                result = self.episode_danmaku(title, episode_title, index)
+                items_found = result.get("items") or []
+                if items_found:
+                    danmaku = items_found
+                    danmaku_hits += 1
+            queued = self.queue.enqueue(stream.url, filename,
+                                        episode_title or page_url, danmaku)
+            if queued.get("success"):
+                added += 1
+            else:
+                failed += 1
+                problems.append(f"{episode_title or page_url}: 入队失败")
+
+        if start and added:
+            self.queue.start()
+        return {
+            "success": True,
+            "added": added,
+            "failed": failed,
+            "skipped": len(items) - added - failed,
+            "danmaku": danmaku_hits,
+            "problems": problems[:10],
+        }
 
     def download_queue_status(self) -> dict[str, Any]:
         """队列的状态。"""
@@ -444,6 +591,8 @@ class BangumiBridge:
             skip_ssl_verify=bool(pick("skip_ssl_verify", False)),
             auto_mirror=bool(pick("auto_mirror", False)),
             interval=float(pick("request_interval", 0.0) or 0.0),
+            ech_enabled=bool(pick("ech_enabled", False)),
+            ech_curl=str(pick("ech_curl", "") or ""),
         )
 
     def _rule_library(self, *, override: dict | None = None):
@@ -488,6 +637,8 @@ class BangumiBridge:
         if cfg is None:
             return {"success": False, "error_key": "error.unknown"}
         repos = list(getattr(cfg, "rule_repos", []) or []) or [KAZUMI_RULES_REPO]
+        ech_enabled = bool(getattr(cfg, "ech_enabled", False))
+        ech_curl = str(getattr(cfg, "ech_curl", "") or "")
         return {
             "success": True,
             "enabled": bool(getattr(cfg, "source_enabled", False)),
@@ -497,7 +648,20 @@ class BangumiBridge:
             "skip_ssl_verify": bool(getattr(cfg, "skip_ssl_verify", False)),
             "stream_patterns": list(getattr(cfg, "stream_patterns", []) or []),
             "default_repo": KAZUMI_RULES_REPO,
+            "ech_enabled": ech_enabled,
+            "ech_curl": ech_curl,
+            "ech": self.ech_status(),
         }
+
+    def ech_status(self) -> dict[str, Any]:
+        """ECH 现在能不能用。界面拿它显示「本机没有支持 ECH 的 curl」这类话。"""
+        from src.core import ech
+
+        cfg = self._cfg()
+        status = ech.ech_status(
+            enabled=bool(getattr(cfg, "ech_enabled", False)),
+            curl_path=str(getattr(cfg, "ech_curl", "") or ""))
+        return status.to_dict()
 
     def save_source_settings(self, values: dict | None = None) -> dict[str, Any]:
         """存规则播放的设置。
@@ -509,7 +673,8 @@ class BangumiBridge:
         if self._settings is None:
             return {"success": False, "error_key": "error.unknown"}
 
-        allowed = {"source_enabled", "auto_mirror", "skip_ssl_verify", "active_rule", "rule_repos"}
+        allowed = {"source_enabled", "auto_mirror", "skip_ssl_verify",
+                   "active_rule", "rule_repos", "ech_enabled", "ech_curl"}
         applied: dict[str, Any] = {}
         for key in allowed:
             if key not in values:
@@ -696,3 +861,19 @@ class BangumiBridge:
         if referer:
             suffix += f"&ref={quote(referer, safe='')}"
         return f"{base}/bgm-media{suffix}"
+
+
+def _extension_of(url: str) -> str:
+    """从播放地址猜一个扩展名。猜不出来就用 ``.mp4``。
+
+    m3u8 是切片列表，存下来的是一堆片段而不是一个能播的文件——所以
+    带 ``.m3u8`` 的地址统一按 ``.mp4`` 命名（存下来的多半是站点给的
+    直链），别给用户一个看着能点、其实打不开的文件名。
+    """
+    path = str(url or "").split("?")[0].split("#")[0]
+    name = path.rsplit("/", 1)[-1]
+    if "." in name:
+        ext = name.rsplit(".", 1)[-1].strip().lower()
+        if ext.isalnum() and 1 < len(ext) <= 5 and ext not in ("m3u8", "m3u"):
+            return f".{ext}"
+    return ".mp4"

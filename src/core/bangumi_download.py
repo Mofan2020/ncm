@@ -33,6 +33,7 @@ from urllib.parse import urlparse
 import requests
 
 from src.core.bangumi import BANGUMI_UA
+from src.core.bangumi_danmaku import save_danmaku_file
 
 __all__ = ["BangumiDownloader", "BangumiDownloadQueue", "sanitize_filename",
            "build_episode_filename"]
@@ -150,11 +151,15 @@ class BangumiDownloader:
         return True
 
     # -------------------------------------------------------------- 下文件
-    def save_url(self, url: str, filename: str = "") -> dict[str, Any]:
+    def save_url(self, url: str, filename: str = "",
+                 danmaku: list[dict[str, Any]] | None = None) -> dict[str, Any]:
         """把一个 URL 存成文件。
 
         返回 ``{"success", "path", "size", "url", "error"}``。失败不抛异常，
         ``error`` 里放原因——UI 层不用接异常。
+
+        ``danmaku`` 给了的话，下完顺手在旁边写一个 ``.danmaku.json``——
+        弹幕要跟着片子走，光有视频不算完。
         """
         url = str(url or "").strip()
         if not url.startswith(("http://", "https://")):
@@ -220,7 +225,17 @@ class BangumiDownloader:
             "url": url, "path": str(target), "downloaded": written,
             "total": written, "progress": 100.0,
         })
-        return {"success": True, "path": str(target), "size": written, "url": url}
+        result = {"success": True, "path": str(target), "size": written, "url": url}
+        if danmaku:
+            # 弹幕写不进去不该让整个下载算失败——视频已经下好了。
+            try:
+                danmaku_path = save_danmaku_file(
+                    danmaku, f"{target.stem}.danmaku.json")
+                result["danmaku_path"] = danmaku_path
+            except OSError as exc:
+                log.warning("bangumi 弹幕写不出去 %s: %s", target, exc)
+                result["danmaku_error"] = str(exc)
+        return result
 
     # -------------------------------------------------------- 导出成文本
     def export_subject_text(self, subject: dict[str, Any],
@@ -283,8 +298,12 @@ class BangumiDownloadQueue:
 
     # -------------------------------------------------------------- 队列
     def enqueue(self, url: str, filename: str = "",
-                label: str = "") -> dict[str, Any]:
-        """加一个任务。返回任务的描述（含 ``id``）。"""
+                label: str = "",
+                danmaku: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+        """加一个任务。返回任务的描述（含 ``id``）。
+
+        ``danmaku`` 是这一集的弹幕，下完会跟着片子一起落到磁盘上。
+        """
         url = str(url or "").strip()
         if not url.startswith(("http://", "https://")):
             return {"success": False, "error": "bad_url", "url": url}
@@ -300,6 +319,7 @@ class BangumiDownloadQueue:
                 "path": "",
                 "size": 0,
                 "progress": 0.0,
+                "danmaku": list(danmaku or []),
             }
             self._tasks.append(task)
         return {"success": True, "task": dict(task), "id": index}
@@ -313,9 +333,17 @@ class BangumiDownloadQueue:
             return before - len(self._tasks)
 
     def status(self) -> dict[str, Any]:
-        """队列的整体状态和每个任务的状态。"""
+        """队列的整体状态和每个任务的状态。
+
+        弹幕不进这里——几百条弹幕塞进每次状态查询里，界面会跟着卡。
+        """
         with self._lock:
-            tasks = [dict(task) for task in self._tasks]
+            tasks = []
+            for task in self._tasks:
+                item = dict(task)
+                danmaku = item.pop("danmaku", None)
+                item["danmaku_count"] = len(danmaku or [])
+                tasks.append(item)
         counts = {"pending": 0, "running": 0, "done": 0, "failed": 0,
                   "cancelled": 0}
         for task in tasks:
@@ -371,7 +399,8 @@ class BangumiDownloadQueue:
             task = self._next_task()
             if task is None:
                 return
-            result = self._downloader.save_url(task["url"], task["filename"])
+            result = self._downloader.save_url(task["url"], task["filename"],
+                                               task.get("danmaku"))
             with self._lock:
                 for entry in self._tasks:
                     if entry["id"] != task["id"]:

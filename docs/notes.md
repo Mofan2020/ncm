@@ -3522,3 +3522,82 @@ bug，没有一次是变异测试先发现的。
 实现本身的行为。变异测试是量具，行为测试才是被量的东西。
 
 
+
+## 2026-11-30 · Bangumi 播放源：ECH、弹幕、批量下载
+
+### ECH（加密 Client Hello）
+
+**它解决什么**：SNI 墙认的是 ClientHello 里明文的那一段服务器名。ECH 把
+这一段加密，墙看到的只是一个中转域名，正要访问的站点名不在这条连接里。
+规则仓库（`raw.githubusercontent.com`）和各个镜像站在某些网络下正是这么被
+挡住的。
+
+**实现方式是换传输层，不换业务代码。** `src/core/ech.py` 的 `http_get()` 是
+唯一的出口：
+
+| 情况 | 走哪条路 |
+|------|----------|
+| `ech_enabled` 关着 | `requests`（原来的路） |
+| `ech_enabled` 开着，本机有支持 ECH 的 curl | 那个 curl（带 `--ech`） |
+| `ech_enabled` 开着，但没有这样的 curl | 退回 `requests`，并把原因讲清楚 |
+
+两条路返回同一个 `EchResponse`，所以 `BangumiClient`、`Fetcher`（规则仓库和
+页面）不用知道自己脚下换没换。设置里两个键：`bangumi.ech_enabled`（默认
+**关**）、`bangumi.ech_curl`（指定用哪个 curl，留空自己找）。
+
+**为什么必须靠外部 curl。** ECH 发生在 TLS 握手的最前面：ClientHello 要先
+被加密才能发出去。标准库的 `ssl` 不给这个口子，Python 生态里也没有把 ECH
+暴露出来的 TLS 绑定（本机 Python 3.14 的 `ssl` 是 OpenSSL 3.6.3，ECH 是
+OpenSSL 4 才有）。能发 ECH 的是用 BoringSSL 或 OpenSSL 4 编出来的 curl：
+curl 8.16 起在 `configure.ac` 里检查 `SSL_set1_ech_config_list`，有就把
+`USE_ECH` 打开——**而且要 `--enable-ech` 才查**，不传就是没有。
+
+**探过的路**：
+
+| 方案 | 结果 |
+|------|------|
+| macOS 自带 `/usr/bin/curl`（8.7.1，SecureTransport） | 没有 `--ech` |
+| Homebrew 的 curl 8.23（依赖 `openssl@4` 4.1.0） | 选项表里有 `--ech`，但**构建时没开**：报 "the installed libcurl version does not support this" |
+| `curl_cffi` 0.17 自带的 libcurl（8.23.0-IMPERSONATE，BoringSSL） | `CURLOPT_ECH` 收下就回 `CURLE_BAD_FUNCTION_ARGUMENT`（43），它那个构建也没开 |
+| Node 26 的 `tls` | 没有 ECH 的接口 |
+| 纯 Python 实现 | 要自己写 TLS 1.3 握手（ClientHello 注入 + 记录层），不现实 |
+
+**能用的那个是自编的。** `curl --enable-ech --with-openssl=<OpenSSL 4>` 编出
+来的二进制才带 ECH。本机把它装在 `~/Applications/curl-ech/bin/curl`，程序
+的候选路径里有这一条；要指到别处就填 `bangumi.ech_curl`。
+
+**探测是能力探测，不是拿命令输出当数据。** `curl --help all` 里有没有
+`--ech` 只用来判断这个二进制行不行，结果缓存起来，不会每个请求都跑一遍。
+
+### 番剧的弹幕
+
+番剧自己不带弹幕，**B 站有**。所以映射是：番名 → B 站搜番剧
+（`search_pgc`，主站搜索只回 UGC 稿件，搜番名会得到一堆二创）→ 取那一季
+的选集（`bangumi_season`）→ 按集数对上 → 读那一集的弹幕。
+
+**oid 用的是 ep_id（番剧的 aid），不是 cid。** 弹幕接口对普通稿件收 cid，对
+番剧收 ep_id。传错了接口不报错，只是安静地返回空——界面上就成了「这个视频
+没有弹幕」，看着像没弹幕，其实是查错了地方。实现上把 `ep_id` 当标识传进
+`BiliDanmaku.danmaku()`、把 `aid` 放在 `cid` 那个位子上，它就会拿 aid 当
+oid 去查。
+
+**集数认出来了却对不上，就当没对上。** 拿别的集来顶比没有更糟。这样上层还
+能去看下一季（同一部番在 B 站常常按季分开）。集数根本认不出来的时候才按
+序号兜底，而且标出来是「按顺序猜的」。
+
+**弹幕跟着片子走**：下完写在 `<片名>.danmaku.json` 旁边（JSON 存的是每条
+弹幕的时间、颜色、模式，程序能原样读回来；ASS 是给别的播放器用的，转换
+规则各家不同，没做）。
+
+### 批量下载
+
+规则播放源那一栏可以勾选多集，一次入队。每一集先去找播放地址（慢的是这
+一步），再按顺序下——队列一次只下一个，不轰炸那些第三方站点。找不到播放
+地址的那一集会单独报出来，不会悄悄少下一集。
+
+### 没做的
+
+- **条目库那一栏（bangumi.lat 的章节）没有弹幕。** 那一栏播的是资源站模板
+  给出的链接（多半是网页），不是视频流，弹幕没有落点。
+- **ECH 只覆盖 Bangumi 这一摊**（规则仓库、镜像、API）。B 站和网易云没动。
+- **弹幕只到「规则播放源」这一栏**，条目库那一栏同上。

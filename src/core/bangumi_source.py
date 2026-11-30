@@ -90,6 +90,10 @@ class Fetcher:
 
     ``skip_ssl_verify`` 和 ``auto_mirror`` 都来自设置，默认都不开：跳过证书
     校验是降低安全性的事，自动镜像会多发好几个请求，两个都该由用户自己决定。
+
+    ``ech_enabled`` 开着的时候，请求交给一个支持 ECH 的 curl 去发（见
+    :mod:`src.core.ech`），这样服务器名不会明文出现在连接里。本机没有
+    这样的 curl 时自动退回普通请求，不会失败。
     """
 
     def __init__(
@@ -103,6 +107,8 @@ class Fetcher:
         session: Any = None,
         sleep: Callable[[float], None] = time.sleep,
         user_agent: str = "",
+        ech_enabled: bool = False,
+        ech_curl: str = "",
     ) -> None:
         self.skip_ssl_verify = bool(skip_ssl_verify)
         self.auto_mirror = bool(auto_mirror)
@@ -110,6 +116,8 @@ class Fetcher:
         self.interval = max(0.0, float(interval or 0.0))
         self.timeout = max(1.0, float(timeout or 20.0))
         self.user_agent = user_agent or DEFAULT_UA
+        self.ech_enabled = bool(ech_enabled)
+        self.ech_curl = str(ech_curl or "")
         self._sleep = sleep
         self._last = 0.0
         self._session = session
@@ -134,6 +142,30 @@ class Fetcher:
 
     # -------------------------------------------------------------- 取
 
+    def _session_get(self, url: str, headers: dict[str, str], timeout: float,
+                     verify: bool) -> Any:
+        """用注入的 session 发一次请求，返回 :class:`src.core.ech.EchResponse`。
+
+        这条路是 ECH 那条路的退路，也是默认的那条路。
+        """
+        from src.core import ech
+
+        response = self.session.get(url, headers=headers, timeout=timeout,
+                                    verify=verify)
+        content = getattr(response, "content", None)
+        if content is None:
+            text = getattr(response, "text", "")
+            content = text.encode("utf-8", "replace") if isinstance(text, str) \
+                else bytes(text or b"")
+        raw_headers = getattr(response, "headers", {}) or {}
+        return ech.EchResponse(
+            status_code=int(getattr(response, "status_code", 0) or 0),
+            content=bytes(content or b""),
+            headers={str(key).lower(): str(value) for key, value in
+                     raw_headers.items()},
+            url=url,
+        )
+
     def get(self, url: str, *, referer: str = "", use_mirror: bool = False) -> str:
         """拿一页 HTML。失败抛 FetchError，里面带状态码或异常。"""
         if not url:
@@ -149,6 +181,14 @@ class Fetcher:
         problems: list[str] = []
         for candidate in candidates:
             self._pace()
+            if self.ech_enabled:
+                response = self._ech_get(candidate, headers)
+                if response.status_code and response.status_code < 400:
+                    return response.text
+                problems.append(
+                    f"{_host(candidate)}: {response.error or f'HTTP {response.status_code}'}")
+                continue
+
             try:
                 response = self.session.get(
                     candidate,
@@ -171,6 +211,20 @@ class Fetcher:
             return response.text
 
         raise FetchError("；".join(problems) or "取不到页面")
+
+    def _ech_get(self, url: str, headers: dict[str, str]) -> Any:
+        """走 ECH 那条路拿一页。"""
+        from src.core import ech
+
+        return ech.http_get(
+            url,
+            headers=headers,
+            timeout=self.timeout,
+            verify=not self.skip_ssl_verify,
+            ech_enabled=True,
+            ech_curl=self.ech_curl,
+            fallback=self._session_get,
+        )
 
     def fetch_rules(self, url: str) -> Any:
         """取一份规则 JSON。规则仓库走镜像候选。"""

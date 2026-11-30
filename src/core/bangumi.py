@@ -117,11 +117,15 @@ class BangumiClient:
         min_interval: float = 1.0,
         timeout: float = 15.0,
         verify: bool = True,
+        ech_enabled: bool = False,
+        ech_curl: str = "",
     ) -> None:
         self.base_url = (base_url or "").rstrip("/")
         self.timeout = float(timeout)
         self.verify = bool(verify)
         self.min_interval = float(max(0.0, min_interval))
+        self.ech_enabled = bool(ech_enabled)
+        self.ech_curl = str(ech_curl or "")
         self.session = session or requests.Session()
         self.session.headers.update({
             "User-Agent": BANGUMI_UA,
@@ -141,26 +145,82 @@ class BangumiClient:
             time.sleep(self.min_interval - gap)
         self._last_request = time.monotonic()
 
+    def _request(self, url: str, *, params: dict[str, Any] | None = None,
+                 json_body: dict[str, Any] | None = None) -> Any:
+        """打一个请求。失败返回 ``None``，不抛。
+
+        ECH 开着的时候交给支持 ECH 的 curl 去发（见 :mod:`src.core.ech`）；
+        本机没有这样的 curl 就退回普通请求。
+        """
+        if self.ech_enabled:
+            from src.core import ech
+
+            response = ech.http_get(
+                url,
+                headers={"User-Agent": BANGUMI_UA, "Accept": "application/json"},
+                timeout=self.timeout,
+                verify=self.verify,
+                ech_enabled=True,
+                ech_curl=self.ech_curl,
+                json_body=json_body,
+                fallback=self._fallback_request,
+            )
+            if response.status_code != 200:
+                log.warning("bangumi %s 返回 %s", url,
+                            response.status_code or response.error)
+                return None
+            try:
+                return response.json()
+            except Exception as exc:  # noqa: BLE001
+                log.warning("bangumi 返回不是 JSON %s: %s", url, exc)
+                return None
+
+        try:
+            if json_body is not None:
+                resp = self.session.post(url, json=json_body, timeout=self.timeout,
+                                         verify=self.verify)
+            else:
+                resp = self.session.get(url, params=params, timeout=self.timeout,
+                                        verify=self.verify)
+        except Exception as exc:  # noqa: BLE001 - 网络错误一律降级
+            log.warning("bangumi 请求失败 %s: %s", url, exc)
+            return None
+        if resp.status_code != 200:
+            log.warning("bangumi %s 返回 %s", url, resp.status_code)
+            return None
+        try:
+            return resp.json()
+        except Exception as exc:  # noqa: BLE001
+            log.warning("bangumi 返回不是 JSON %s: %s", url, exc)
+            return None
+
+    def _fallback_request(self, url: str, headers: dict[str, str],
+                          timeout: float, verify: bool) -> Any:
+        """ECH 走不通时的退路：用注入的 session 发 GET。"""
+        from src.core import ech
+
+        response = self.session.get(url, headers=headers, timeout=timeout,
+                                    verify=verify)
+        content = getattr(response, "content", None)
+        if content is None:
+            text = getattr(response, "text", "")
+            content = text.encode("utf-8", "replace") if isinstance(text, str) \
+                else bytes(text or b"")
+        raw_headers = getattr(response, "headers", {}) or {}
+        return ech.EchResponse(
+            status_code=int(getattr(response, "status_code", 0) or 0),
+            content=bytes(content or b""),
+            headers={str(key).lower(): str(value) for key, value in
+                     raw_headers.items()},
+            url=url,
+        )
+
     def _get(self, path: str, params: dict[str, Any] | None = None) -> Any:
         """打一个 GET。失败返回 ``None``，不抛。"""
         url = f"{self.base_url}{path}"
         with self._lock:
             self._wait_turn()
-            try:
-                resp = self.session.get(
-                    url, params=params, timeout=self.timeout, verify=self.verify
-                )
-            except Exception as exc:  # noqa: BLE001 - 网络错误一律降级
-                log.warning("bangumi 请求失败 %s: %s", url, exc)
-                return None
-            if resp.status_code != 200:
-                log.warning("bangumi %s 返回 %s", url, resp.status_code)
-                return None
-            try:
-                return resp.json()
-            except Exception as exc:  # noqa: BLE001
-                log.warning("bangumi 返回不是 JSON %s: %s", url, exc)
-                return None
+            return self._request(url, params=params)
 
     def _post(self, path: str, body: dict[str, Any]) -> Any:
         """打一个 POST。失败返回 ``None``，不抛。
@@ -171,20 +231,7 @@ class BangumiClient:
         url = f"{self.base_url}{path}"
         with self._lock:
             self._wait_turn()
-            try:
-                resp = self.session.post(
-                    url, json=body, timeout=self.timeout, verify=self.verify)
-            except Exception as exc:  # noqa: BLE001 - 网络错误一律降级
-                log.warning("bangumi 请求失败 %s: %s", url, exc)
-                return None
-            if resp.status_code != 200:
-                log.warning("bangumi %s 返回 %s", url, resp.status_code)
-                return None
-            try:
-                return resp.json()
-            except Exception as exc:  # noqa: BLE001
-                log.warning("bangumi 返回不是 JSON %s: %s", url, exc)
-                return None
+            return self._request(url, json_body=body)
 
     # -------------------------------------------------------------- 资料库
     def search(
@@ -329,25 +376,45 @@ class BangumiClient:
     @staticmethod
     def fetch_mirrors(session: Any = None, *,
                       timeout: float = 15.0,
-                      verify: bool = True) -> list[dict[str, Any]]:
+                      verify: bool = True,
+                      ech_enabled: bool = False,
+                      ech_curl: str = "") -> list[dict[str, Any]]:
         """从官方发布页拉镜像清单。
 
         返回 ``[{"id", "name", "url", "api_hosts", "main_hosts", "recommended"}]``。
         拉不到就返回空列表（调用方回退到内置的）。
         """
-        sess = session or requests
-        try:
-            resp = sess.get(BANGUMI_WIKI_MIRRORS, timeout=timeout, verify=verify,
-                            headers={"User-Agent": BANGUMI_UA})
-        except Exception as exc:  # noqa: BLE001
-            log.warning("拉取 bangumi 镜像列表失败: %s", exc)
-            return []
-        if getattr(resp, "status_code", 0) != 200:
-            return []
-        try:
-            payload = resp.json()
-        except Exception:  # noqa: BLE001
-            return []
+        if ech_enabled:
+            from src.core import ech
+
+            response = ech.http_get(
+                BANGUMI_WIKI_MIRRORS,
+                headers={"User-Agent": BANGUMI_UA},
+                timeout=timeout,
+                verify=verify,
+                ech_enabled=True,
+                ech_curl=ech_curl,
+            )
+            if response.status_code != 200:
+                return []
+            try:
+                payload = response.json()
+            except Exception:  # noqa: BLE001
+                return []
+        else:
+            sess = session or requests
+            try:
+                resp = sess.get(BANGUMI_WIKI_MIRRORS, timeout=timeout, verify=verify,
+                                headers={"User-Agent": BANGUMI_UA})
+            except Exception as exc:  # noqa: BLE001
+                log.warning("拉取 bangumi 镜像列表失败: %s", exc)
+                return []
+            if getattr(resp, "status_code", 0) != 200:
+                return []
+            try:
+                payload = resp.json()
+            except Exception:  # noqa: BLE001
+                return []
         mirrors = payload.get("mirrors") if isinstance(payload, dict) else None
         if not isinstance(mirrors, list):
             return []
