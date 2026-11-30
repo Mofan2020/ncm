@@ -142,6 +142,7 @@ vm.createContext(sandbox);
 const code = [
     extract('setValue'),
     extract('setChecked'),
+    extract('renderBiliDanmakuColors'),
     extract('fillSettingsForm'),
     'globalThis.__fillSettingsForm = fillSettingsForm;',
 ].join('\n');
@@ -283,6 +284,11 @@ const SAVE_READS = [
     'show-translation-check', 'crossfade-duration', 'lyrics-scroll-idle',
     'exclusive-mode-select', 'sleep-timer-select', 'bili-quality-select',
     'bili-danmaku-check', 'bili-danmaku-size', 'bili-danmaku-opacity',
+    'bili-danmaku-speed', 'bili-danmaku-area-scroll', 'bili-danmaku-area-top',
+    'bili-danmaku-area-bottom', 'bili-danmaku-display-mode', 'bili-danmaku-size-min',
+    'bili-danmaku-size-max', 'bili-danmaku-color', 'bili-danmaku-colors',
+    'bili-danmaku-blocked-words', 'bili-danmaku-blocked-users', 'bili-danmaku-merge',
+    'bili-danmaku-density', 'bili-danmaku-max-count',
     'bili-download-audio-check', 'bili-merge-audio-check',
     'bili-separate-window-check', 'bili-report-playback-check',
     'bili-resume-playback-check', 'bili-download-dir', 'bili-interest-tags',
@@ -310,7 +316,8 @@ elements.get('pixiv-bm-private').checked = true;
 elements.get('bili-hires-check').checked = true;
 
 vm.runInContext(
-    extract('splitTagWords') + '\n' + extract('saveSettings') +
+    extract('splitTagWords') + '\n' + extract('splitCommaList') + '\n' +
+    extract('splitNumberList') + '\n' + extract('saveSettings') +
     '\nglobalThis.__saveSettings = saveSettings;',
     sandbox, { filename: appPath });
 

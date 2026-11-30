@@ -28,6 +28,14 @@
         danmakuOn: true,
         danmakuSize: 18,
         danmakuOpacity: 0.9,
+        /** The colour every danmaku is drawn in; -1 keeps the sender's. */
+        danmakuColor: -1,
+        /** How long a scrolling danmaku takes to cross the picture. */
+        danmakuSpeed: 8,
+        /** "normal", "block" or "precise". */
+        danmakuMode: 'normal',
+        /** How many fixed danmaku are on the picture, per position. */
+        danmakuFixed: { top: 0, bottom: 0 },
         resumePlayback: true,
         /** Whether the lossless track is wanted for the next playback. */
         hiresDefault: false,
@@ -440,6 +448,7 @@
         });
         state.live = [];
         state.rows = [];
+        state.danmakuFixed = { top: 0, bottom: 0 };
     }
 
     /**
@@ -447,17 +456,12 @@
      *
      * Two danmaku that scroll over the same line at the same time would
      * sit on top of each other, so every row remembers until when it is
-     * busy.
+     * busy.  The rules live in danmaku-display.js so the main window
+     * and this one cannot drift apart.
      */
     function pickRow(now) {
-        for (let index = 0; index < state.rows.length; index += 1) {
-            if (state.rows[index] <= now) {
-                state.rows[index] = now + LIVE_SECONDS;
-                return index;
-            }
-        }
-        state.rows.push(now + LIVE_SECONDS);
-        return state.rows.length - 1;
+        if (typeof DanmakuDisplay === 'undefined') return 0;
+        return DanmakuDisplay.pickRow(state.rows, now, state.danmakuSpeed);
     }
 
     /** Show the danmaku that belong to the time the video is at. */
@@ -469,8 +473,9 @@
             return;
         }
         const now = Number(currentTime || 0);
+        const life = state.danmakuSpeed || 8;
         for (let index = state.live.length - 1; index >= 0; index -= 1) {
-            if (state.live[index].start + LIVE_SECONDS < now) {
+            if (state.live[index].start + life < now) {
                 const entry = state.live[index];
                 if (entry.el && entry.el.parentNode) entry.el.parentNode.removeChild(entry.el);
                 state.live.splice(index, 1);
@@ -484,15 +489,34 @@
             const node = document.createElement('span');
             node.className = 'bp-danmaku';
             const mode = Number(item.mode || 1);
-            const color = Number(item.color || 16777215);
-            node.style.color = '#' + ('000000' + color.toString(16)).slice(-6);
+            node.style.color = DanmakuDisplay
+                ? DanmakuDisplay.color(item, state.danmakuColor)
+                : '#' + ('000000' + (Number(item.color || 16777215)).toString(16)).slice(-6);
+            node.style.fontSize = (DanmakuDisplay
+                ? DanmakuDisplay.size(item, state.danmakuSize)
+                : (state.danmakuSize || 18)) + 'px';
             if (mode === 4 || mode === 5) {
                 node.classList.add('is-fixed');
-                node.style.top = (mode === 4 ? 68 : 8) + '%';
+                if (DanmakuDisplay) {
+                    node.classList.add(...DanmakuDisplay.classes(item, state.danmakuMode));
+                }
+                const key = mode === 4 ? 'bottom' : 'top';
+                const used = state.danmakuFixed[key] || 0;
+                state.danmakuFixed[key] = used + 1;
+                const line = state.danmakuSize || 18;
+                if (mode === 4) {
+                    node.style.bottom = (14 + used * line * 1.35) + 'px';
+                } else {
+                    node.style.top = (8 + used * line * 1.35) + 'px';
+                }
             } else {
+                if (DanmakuDisplay) {
+                    node.classList.add(...DanmakuDisplay.classes(item, state.danmakuMode));
+                }
                 const row = pickRow(now);
                 node.style.top = (8 + row * (state.danmakuSize || 18) * 1.35) + 'px';
                 node.style.setProperty('--bp-start', (layer.clientWidth || 640) + 'px');
+                node.style.setProperty('--bp-duration', life + 's');
             }
             node.textContent = item.text || '';
             layer.appendChild(node);
@@ -1241,6 +1265,11 @@
         state.danmakuOn = bili.danmaku_enabled !== false;
         state.danmakuSize = Number(bili.danmaku_font_size || 18);
         state.danmakuOpacity = Number(bili.danmaku_opacity ?? 0.9);
+        const color = Number(bili.danmaku_color);
+        state.danmakuColor = Number.isFinite(color) && color >= 0 ? color : -1;
+        state.danmakuSpeed = Number(bili.danmaku_speed || 8);
+        state.danmakuMode = ['normal', 'block', 'precise'].indexOf(bili.danmaku_display_mode) >= 0
+            ? bili.danmaku_display_mode : 'normal';
         state.quality = Number(bili.quality || 0);
         // Whether a video continues from where it was left off.  This has to
         // be remembered here: the window has no settings object of its own.

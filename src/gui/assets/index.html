@@ -542,6 +542,10 @@
                             <input type="checkbox" id="bgm-source-skip-ssl">
                             <span data-i18n="bangumi.source_skip_ssl"></span>
                         </label>
+                        <label class="bgm-toggle">
+                            <input type="checkbox" id="bgm-source-ech">
+                            <span data-i18n="bangumi.source_ech"></span>
+                        </label>
                     </div>
 
                     <div class="inline-form">
@@ -552,6 +556,15 @@
                         <button class="btn btn-secondary" id="btn-bgm-source-refresh" type="button"
                                 data-i18n="bangumi.source_refresh"></button>
                     </div>
+                    <div class="inline-form">
+                        <div class="search-wrapper">
+                            <input type="text" id="bgm-source-ech-curl" autocomplete="off" spellcheck="false"
+                                   data-i18n-placeholder="bangumi.source_ech_curl_placeholder">
+                        </div>
+                        <button class="btn btn-secondary" id="btn-bgm-source-ech-check" type="button"
+                                data-i18n="bangumi.source_ech_check"></button>
+                    </div>
+                    <div class="page-hint" id="bgm-source-ech-status"></div>
                     <div class="page-hint" id="bgm-source-status"></div>
                     <div class="bgm-rule-list" id="bgm-source-rules"></div>
 
@@ -565,11 +578,32 @@
                     </div>
 
                     <div class="bgm-rule-hits" id="bgm-source-hits"></div>
+
+                    <div class="bgm-batch-bar" id="bgm-source-batch-bar" hidden>
+                        <label class="bgm-toggle">
+                            <input type="checkbox" id="bgm-source-select-all">
+                            <span data-i18n="bangumi.source_select_all"></span>
+                        </label>
+                        <label class="bgm-toggle">
+                            <input type="checkbox" id="bgm-source-with-danmaku" checked>
+                            <span data-i18n="bangumi.source_with_danmaku"></span>
+                        </label>
+                        <button class="btn btn-primary" id="btn-bgm-source-batch-download" type="button"
+                                data-i18n="bangumi.source_batch_download"></button>
+                        <span class="page-hint" id="bgm-source-batch-state"></span>
+                    </div>
                     <div class="bgm-rule-chapters" id="bgm-source-chapters"></div>
 
                     <div class="bgm-player" id="bgm-source-player" hidden>
-                        <video id="bgm-source-video" controls preload="metadata"></video>
+                        <div class="bgm-video-wrap">
+                            <video id="bgm-source-video" controls preload="metadata"></video>
+                            <div class="bgm-danmaku-layer" id="bgm-source-danmaku"></div>
+                        </div>
                         <div class="page-hint" id="bgm-source-now"></div>
+                        <label class="bgm-toggle">
+                            <input type="checkbox" id="bgm-source-danmaku-on" checked>
+                            <span data-i18n="bangumi.source_danmaku"></span>
+                        </label>
                     </div>
                     <div class="page-hint" id="bgm-source-msg"></div>
                 </div>
@@ -1848,6 +1882,75 @@
                     <span><span data-i18n="bili.settings_danmaku_opacity"></span> <span id="bili-danmaku-opacity-value" class="muted"></span></span>
                     <input type="range" id="bili-danmaku-opacity" min="20" max="100" step="5">
                 </label>
+                <label class="option">
+                    <span><span data-i18n="bili.settings_danmaku_speed"></span> <span id="bili-danmaku-speed-value" class="muted"></span></span>
+                    <input type="range" id="bili-danmaku-speed" min="4" max="20" step="1">
+                </label>
+                <div class="option-grid">
+                    <label class="option checkbox">
+                        <input type="checkbox" id="bili-danmaku-area-scroll">
+                        <span data-i18n="bili.settings_danmaku_area_scroll"></span>
+                    </label>
+                    <label class="option checkbox">
+                        <input type="checkbox" id="bili-danmaku-area-top">
+                        <span data-i18n="bili.settings_danmaku_area_top"></span>
+                    </label>
+                    <label class="option checkbox">
+                        <input type="checkbox" id="bili-danmaku-area-bottom">
+                        <span data-i18n="bili.settings_danmaku_area_bottom"></span>
+                    </label>
+                </div>
+                <p class="muted" data-i18n="bili.settings_danmaku_areas_hint"></p>
+                <label class="option">
+                    <span data-i18n="bili.settings_danmaku_display_mode"></span>
+                    <select id="bili-danmaku-display-mode">
+                        <option value="normal" data-i18n="bili.settings_danmaku_display_normal"></option>
+                        <option value="block" data-i18n="bili.settings_danmaku_display_block"></option>
+                        <option value="precise" data-i18n="bili.settings_danmaku_display_precise"></option>
+                    </select>
+                </label>
+                <label class="option">
+                    <span data-i18n="bili.settings_danmaku_color"></span>
+                    <select id="bili-danmaku-color">
+                        <option value="-1" data-i18n="bili.settings_danmaku_color_original"></option>
+                    </select>
+                </label>
+                <label class="option">
+                    <span data-i18n="bili.settings_danmaku_size_min"></span>
+                    <input type="number" id="bili-danmaku-size-min" min="0" max="200" step="1" placeholder="0">
+                </label>
+                <label class="option">
+                    <span data-i18n="bili.settings_danmaku_size_max"></span>
+                    <input type="number" id="bili-danmaku-size-max" min="0" max="200" step="1" placeholder="0">
+                </label>
+                <label class="option">
+                    <span data-i18n="bili.settings_danmaku_colors"></span>
+                    <input type="text" id="bili-danmaku-colors" placeholder="16777215, 16711680">
+                </label>
+                <label class="option">
+                    <span data-i18n="bili.settings_danmaku_blocked_words"></span>
+                    <input type="text" id="bili-danmaku-blocked-words" placeholder="广告, 前方高能">
+                </label>
+                <label class="option">
+                    <span data-i18n="bili.settings_danmaku_blocked_users"></span>
+                    <input type="text" id="bili-danmaku-blocked-users" placeholder="uid_hash">
+                </label>
+                <label class="option">
+                    <span data-i18n="bili.settings_danmaku_merge"></span>
+                    <select id="bili-danmaku-merge">
+                        <option value="none" data-i18n="bili.settings_danmaku_merge_none"></option>
+                        <option value="same_text" data-i18n="bili.settings_danmaku_merge_same_text"></option>
+                        <option value="same_user" data-i18n="bili.settings_danmaku_merge_same_user"></option>
+                    </select>
+                </label>
+                <label class="option">
+                    <span data-i18n="bili.settings_danmaku_density"></span>
+                    <input type="number" id="bili-danmaku-density" min="0" max="100" step="1" placeholder="0">
+                </label>
+                <label class="option">
+                    <span data-i18n="bili.settings_danmaku_max_count"></span>
+                    <input type="number" id="bili-danmaku-max-count" min="0" max="100000" step="1" placeholder="0">
+                </label>
                 <label class="option checkbox">
                     <input type="checkbox" id="bili-download-audio-check">
                     <span data-i18n="bili.settings_download_audio"></span>
@@ -2808,9 +2911,11 @@
 
 <script src="icons.js"></script>
 <script src="bili-stream-loader.js"></script>
+<script src="danmaku-display.js"></script>
 <script src="bili-player.js"></script>
 <script src="bili-overlay.js"></script>
 <script src="pixiv.js"></script>
+<script src="bangumi-source.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

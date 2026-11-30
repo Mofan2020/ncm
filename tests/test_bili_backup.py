@@ -289,8 +289,8 @@ def test_importing_without_a_signed_in_account_still_restores_the_folders():
     assert api.calls == []
 
 
-def test_the_backup_format_is_version_four():
-    assert BACKUP_VERSION == 4
+def test_the_backup_format_is_version_five():
+    assert BACKUP_VERSION == 5
     assert BACKUP_FORMAT == "ncm-account-backup"
 
 

@@ -846,6 +846,23 @@ function fillSettingsForm() {
     setChecked('bili-hires-check', bili.hires_enabled === true);
     setValue('bili-danmaku-size', String(bili.danmaku_font_size || 18));
     setValue('bili-danmaku-opacity', String(Math.round((bili.danmaku_opacity ?? 0.9) * 100)));
+    setValue('bili-danmaku-speed', String(bili.danmaku_speed || 8));
+    const danmakuAreas = Array.isArray(bili.danmaku_areas) ? bili.danmaku_areas : [];
+    setChecked('bili-danmaku-area-scroll', danmakuAreas.indexOf('scroll') >= 0);
+    setChecked('bili-danmaku-area-top', danmakuAreas.indexOf('top') >= 0);
+    setChecked('bili-danmaku-area-bottom', danmakuAreas.indexOf('bottom') >= 0);
+    setValue('bili-danmaku-display-mode', bili.danmaku_display_mode || 'normal');
+    setValue('bili-danmaku-color', String(
+        bili.danmaku_color === undefined || bili.danmaku_color === null
+            ? -1 : bili.danmaku_color));
+    setValue('bili-danmaku-size-min', String(bili.danmaku_size_min || 0));
+    setValue('bili-danmaku-size-max', String(bili.danmaku_size_max || 0));
+    setValue('bili-danmaku-colors', (bili.danmaku_colors || []).join(', '));
+    setValue('bili-danmaku-blocked-words', (bili.danmaku_blocked_words || []).join(', '));
+    setValue('bili-danmaku-blocked-users', (bili.danmaku_blocked_users || []).join(', '));
+    setValue('bili-danmaku-merge', bili.danmaku_merge_mode || 'none');
+    setValue('bili-danmaku-density', String(bili.danmaku_density || 0));
+    setValue('bili-danmaku-max-count', String(bili.danmaku_max_count || 0));
     setChecked('bili-download-audio-check', bili.download_audio !== false);
     setChecked('bili-merge-audio-check', bili.merge_audio !== false);
     setChecked('bili-separate-window-check', bili.separate_player_window !== false);
@@ -855,6 +872,7 @@ function fillSettingsForm() {
     setValue('bili-interest-tags', (bili.interest_tags || []).join('，'));
     setValue('bili-blocked-tags', (bili.blocked_tags || []).join('，'));
     updateBiliSettingsLabels();
+    renderBiliDanmakuColors();
     renderBiliSettingsAccount();
 
     // updates
@@ -1126,6 +1144,22 @@ async function saveSettings() {
             danmaku_enabled: document.getElementById('bili-danmaku-check').checked,
             danmaku_font_size: parseInt(document.getElementById('bili-danmaku-size').value, 10),
             danmaku_opacity: parseInt(document.getElementById('bili-danmaku-opacity').value, 10) / 100,
+            danmaku_speed: parseInt(document.getElementById('bili-danmaku-speed').value, 10) || 8,
+            danmaku_areas: [
+                ['bili-danmaku-area-scroll', 'scroll'],
+                ['bili-danmaku-area-top', 'top'],
+                ['bili-danmaku-area-bottom', 'bottom']
+            ].filter((pair) => (document.getElementById(pair[0]) || {}).checked).map((pair) => pair[1]),
+            danmaku_display_mode: document.getElementById('bili-danmaku-display-mode').value,
+            danmaku_color: parseInt(document.getElementById('bili-danmaku-color').value, 10),
+            danmaku_size_min: parseInt(document.getElementById('bili-danmaku-size-min').value, 10) || 0,
+            danmaku_size_max: parseInt(document.getElementById('bili-danmaku-size-max').value, 10) || 0,
+            danmaku_colors: splitNumberList(document.getElementById('bili-danmaku-colors').value),
+            danmaku_blocked_words: splitCommaList(document.getElementById('bili-danmaku-blocked-words').value),
+            danmaku_blocked_users: splitCommaList(document.getElementById('bili-danmaku-blocked-users').value),
+            danmaku_merge_mode: document.getElementById('bili-danmaku-merge').value,
+            danmaku_density: parseInt(document.getElementById('bili-danmaku-density').value, 10) || 0,
+            danmaku_max_count: parseInt(document.getElementById('bili-danmaku-max-count').value, 10) || 0,
             download_audio: document.getElementById('bili-download-audio-check').checked,
             merge_audio: document.getElementById('bili-merge-audio-check').checked,
             download_dir: (document.getElementById('bili-download-dir').value || '').trim(),
@@ -1418,6 +1452,26 @@ function splitTagWords(text) {
         .split(/[,，;；\s]+/)
         .map((word) => word.trim())
         .filter((word, index, all) => word && all.indexOf(word) === index);
+}
+
+/**
+ * Split a comma-separated list, keeping the phrases whole.
+ *
+ * The blocked words are phrases, so a space inside one must not split it.
+ */
+function splitCommaList(text) {
+    return String(text || '')
+        .split(/[,，;；]+/)
+        .map((word) => word.trim())
+        .filter((word, index, all) => word && all.indexOf(word) === index);
+}
+
+/** Split a comma-separated list of numbers (the danmaku colours). */
+function splitNumberList(text) {
+    return String(text || '')
+        .split(/[,，;；\s]+/)
+        .map((part) => parseInt(part, 10))
+        .filter((number) => Number.isFinite(number));
 }
 
 /** Pick a folder for the Bilibili downloads (separate from the music one). */
@@ -7234,6 +7288,32 @@ function updateBiliSettingsLabels() {
     if (opacity) {
         opacity.textContent = document.getElementById('bili-danmaku-opacity').value + '%';
     }
+    const speed = document.getElementById('bili-danmaku-speed-value');
+    if (speed) {
+        speed.textContent = document.getElementById('bili-danmaku-speed').value + 's';
+    }
+}
+
+/**
+ * Fill the colour dropdown with the palette B站 offers.
+ *
+ * The colours are picked from a list, not typed in as decimal numbers:
+ * the user has no way to know that "16711680" is red.
+ */
+function renderBiliDanmakuColors() {
+    const select = document.getElementById('bili-danmaku-color');
+    if (!select) return;
+    if (typeof DanmakuDisplay === 'undefined') return;
+    // The first option ("keep the colour the sender chose") is in the
+    // markup already.
+    const existing = select.querySelectorAll('option').length;
+    if (existing > 1) return;
+    DanmakuDisplay.palette().forEach((entry) => {
+        const option = document.createElement('option');
+        option.value = String(entry.value);
+        option.textContent = t('bili.danmaku_color_' + entry.key);
+        select.appendChild(option);
+    });
 }
 
 /** The account line in the Bilibili settings. */
@@ -12089,6 +12169,8 @@ const biliDetail = {
 const biliDanmakuLive = [];
 /** The lines the scrolling danmaku may use, and until when they are busy. */
 const biliDanmakuRows = [];
+/** How many fixed danmaku are on the picture, per position. */
+const biliDanmakuFixed = { top: 0, bottom: 0 };
 
 /** The numbers of the video that is open. */
 function renderBiliDetailStats() {
@@ -12881,6 +12963,8 @@ function biliVideoTime() {
 function clearBiliDanmakuLive() {
     biliDanmakuLive.length = 0;
     biliDanmakuRows.length = 0;
+    biliDanmakuFixed.top = 0;
+    biliDanmakuFixed.bottom = 0;
     const layer = document.getElementById('bili-danmaku-layer');
     if (layer) layer.innerHTML = '';
 }
@@ -12888,18 +12972,41 @@ function clearBiliDanmakuLive() {
 /**
  * The row a new danmaku may use.
  *
- * Two danmaku that scroll over the same line at the same time would sit on
- * top of each other, so every row remembers until when it is busy.
+ * Two danmaku that scroll over the same line at the same time would sit
+ * on top of each other, so every row remembers until when it is busy.
+ * The rules live in danmaku-display.js so the main window and the
+ * player window cannot drift apart.
  */
 function pickBiliDanmakuRow(now) {
-    for (let index = 0; index < biliDanmakuRows.length; index += 1) {
-        if (biliDanmakuRows[index] <= now) {
-            biliDanmakuRows[index] = now + 8;
-            return index;
-        }
-    }
-    biliDanmakuRows.push(now + 8);
-    return biliDanmakuRows.length - 1;
+    if (typeof DanmakuDisplay === 'undefined') return 0;
+    return DanmakuDisplay.pickRow(biliDanmakuRows, now, biliDanmakuSpeed());
+}
+
+/** How long a scrolling danmaku takes to cross the picture, in seconds. */
+function biliDanmakuSpeed() {
+    const bili = (state.settings && state.settings.bili) || {};
+    const speed = Number(bili.danmaku_speed);
+    return speed >= 4 && speed <= 20 ? speed : 8;
+}
+
+/** How the danmaku are drawn: normal, block or precise. */
+function biliDanmakuMode() {
+    const bili = (state.settings && state.settings.bili) || {};
+    const mode = bili.danmaku_display_mode;
+    return ['normal', 'block', 'precise'].indexOf(mode) >= 0 ? mode : 'normal';
+}
+
+/** The size the danmaku are drawn in. */
+function biliDanmakuSize() {
+    const bili = (state.settings && state.settings.bili) || {};
+    return Number(bili.danmaku_font_size) || 18;
+}
+
+/** The colour every danmaku is drawn in, or -1 to keep the sender's. */
+function biliDanmakuColor() {
+    const bili = (state.settings && state.settings.bili) || {};
+    const value = Number(bili.danmaku_color);
+    return Number.isFinite(value) && value >= 0 ? value : -1;
 }
 
 /**
@@ -12913,9 +13020,10 @@ function updateBiliDanmakuLive(currentTime) {
     const layer = document.getElementById('bili-danmaku-layer');
     if (!layer) return;
     const now = Number(currentTime || 0);
+    const life = biliDanmakuSpeed();
     const visible = biliVisibleDanmaku();
     for (let index = biliDanmakuLive.length - 1; index >= 0; index -= 1) {
-        if (biliDanmakuLive[index].start + 8 < now) {
+        if (biliDanmakuLive[index].start + life < now) {
             const entry = biliDanmakuLive[index];
             if (entry.el && entry.el.parentNode) entry.el.parentNode.removeChild(entry.el);
             biliDanmakuLive.splice(index, 1);
@@ -12928,18 +13036,38 @@ function updateBiliDanmakuLive(currentTime) {
         const el = document.createElement('span');
         el.className = 'bili-danmaku-live';
         const mode = Number(item.mode || 0);
+        const size = biliDanmakuSize();
+        if (DanmakuDisplay) {
+            DanmakuDisplay.classes(item, biliDanmakuMode()).forEach((name) => {
+                el.classList.add(name);
+            });
+        }
         if (mode === 4) el.classList.add('is-bottom');
         if (mode === 5) el.classList.add('is-top');
         el.textContent = item.text || '';
-        el.style.color = '#' + ('000000' + (Number(item.color || 16777215)).toString(16)).slice(-6);
-        if (mode === 1 || mode === 0) {
+        el.style.color = DanmakuDisplay
+            ? DanmakuDisplay.color(item, biliDanmakuColor())
+            : '#' + ('000000' + (Number(item.color || 16777215)).toString(16)).slice(-6);
+        el.style.fontSize = (DanmakuDisplay ? DanmakuDisplay.size(item, size) : size) + 'px';
+        if (mode === 1 || mode === 0 || mode === 6) {
             // The danmaku starts at the right edge of the picture, not at the
             // right edge of the window: the layer is narrower than the
             // window, and starting further away only made the danmaku fly
             // in so slowly that it looked like nothing was happening.
             el.style.setProperty('--bili-start', (layer.clientWidth || 640) + 'px');
+            el.style.setProperty('--bili-duration', life + 's');
             const row = pickBiliDanmakuRow(now);
             el.style.top = (6 + row * 24) + 'px';
+        } else if (mode === 4 || mode === 5) {
+            // The fixed ones stack: each one takes the next line.
+            const key = mode === 4 ? 'bottom' : 'top';
+            const used = biliDanmakuFixed[key] || 0;
+            biliDanmakuFixed[key] = used + 1;
+            if (mode === 4) {
+                el.style.bottom = (14 + used * size * 1.35) + 'px';
+            } else {
+                el.style.top = (6 + used * size * 1.35) + 'px';
+            }
         }
         layer.appendChild(el);
         biliDanmakuLive.push({ el: el, start: now });
@@ -13859,6 +13987,10 @@ function bindSectionEvents() {
     const biliOpacity = document.getElementById('bili-danmaku-opacity');
     if (biliOpacity) {
         biliOpacity.addEventListener('input', updateBiliSettingsLabels);
+    }
+    const biliSpeed = document.getElementById('bili-danmaku-speed');
+    if (biliSpeed) {
+        biliSpeed.addEventListener('input', updateBiliSettingsLabels);
     }
     const biliSettingsLogin = document.getElementById('btn-bili-settings-login');
     if (biliSettingsLogin) {

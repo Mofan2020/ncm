@@ -1125,7 +1125,13 @@ class BilibiliBridge:
 
     # ------------------------------------------------------------------ 弹幕
     def danmaku(self, bvid: str, cid: int = 0) -> dict[str, Any]:
-        """The danmaku of one video."""
+        """The danmaku of one video.
+
+        The cache holds the raw list; the user's own settings (which
+        positions, which size, which words are hidden) are applied on the
+        way out, so changing a setting takes effect at once instead of
+        waiting for the cache to expire.
+        """
         helper = self._helper("BiliDanmaku")
         if helper is None:
             return {"success": False, "items": [], "count": 0, "mask": {},
@@ -1134,13 +1140,45 @@ class BilibiliBridge:
             "danmaku", f"{bvid}|{cid}",
             lambda: helper.danmaku(bvid, cid=cid),
         )
+        items = result.get("items") or []
+        total = len(items)
+        mask = result.get("mask") or {}
+        items = self._apply_danmaku_preferences(items)
         return {
             "success": bool(result.get("success")),
-            "items": result.get("items") or [],
-            "count": int(result.get("count") or 0),
-            "mask": result.get("mask") or {},
+            "items": items,
+            "count": len(items),
+            # How many the settings hid, so the interface can say so.
+            "hidden": max(0, total - len(items)),
+            "total": total,
+            "mask": mask,
             "message": str(result.get("message") or ""),
         }
+
+    @staticmethod
+    def _apply_danmaku_preferences(items: list[dict]) -> list[dict]:
+        """Apply the user's danmaku settings to a list of danmaku."""
+        from src.config.settings import get_settings
+        from src.core.danmaku_prefs import apply_preferences
+
+        bili = get_settings().bili
+        prefs = {
+            "areas": list(bili.danmaku_areas or []),
+            "size_min": bili.danmaku_size_min,
+            "size_max": bili.danmaku_size_max,
+            "colors": list(bili.danmaku_colors or []),
+            "blocked_words": list(bili.danmaku_blocked_words or []),
+            "blocked_users": list(bili.danmaku_blocked_users or []),
+            "merge": bili.danmaku_merge_mode,
+            "density": bili.danmaku_density,
+            "max_count": bili.danmaku_max_count,
+        }
+        try:
+            return apply_preferences(items, prefs)
+        except Exception as exc:  # noqa: BLE001 - a bad setting must not
+            # break the picture.
+            log.warning("bilibili danmaku preferences failed: %s", exc)
+            return list(items)
 
     def send_danmaku(self, bvid: str, text: str, cid: int = 0,
                      color: int = 16777215, size: int = 25,

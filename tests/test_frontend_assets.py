@@ -20,6 +20,10 @@ HTML = (ASSETS / "index.html").read_text(encoding="utf-8")
 #: The icon helpers live in their own file (icons.js), which index.html loads
 #: before app.js.  The identifier check has to see both.
 ICONS_JS = (ASSETS / "icons.js").read_text(encoding="utf-8")
+#: The danmaku rules live in their own file, which index.html loads
+#: before app.js.  The identifier check has to see it, or every name it
+#: defines reads as undefined in app.js.
+DANMAKU_JS = (ASSETS / "danmaku-display.js").read_text(encoding="utf-8")
 
 
 def _flat_catalogue(name: str) -> dict[str, str]:
@@ -127,6 +131,8 @@ _JS_GLOBALS = {
     # Pixiv 的界面在 pixiv.js 里（index.html 在 app.js 之前加载它），
     # 这个名字是那边定义、这边调用的跨文件全局。
     "PixivUI",
+    # 弹幕的显示规则在 danmaku-display.js 里，主窗口和播放窗口都加载它。
+    "DanmakuDisplay",
 }
 
 #: Reserved words: they are not variables, so they never need a declaration.
@@ -294,9 +300,12 @@ def test_every_identifier_the_script_uses_is_defined():
     """
     code = _js_code()
     icons_code = _js_code(ICONS_JS)
+    danmaku_code = _js_code(DANMAKU_JS)
     defined = set(re.findall(r"\b(?:async\s+)?function\s+([A-Za-z_$][\w$]*)\s*\(", code))
     defined |= set(re.findall(r"\b(?:async\s+)?function\s+([A-Za-z_$][\w$]*)\s*\(", icons_code))
+    defined |= set(re.findall(r"\b(?:async\s+)?function\s+([A-Za-z_$][\w$]*)\s*\(", danmaku_code))
     defined |= set(re.findall(r"\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\b", icons_code))
+    defined |= set(re.findall(r"\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\b", danmaku_code))
     defined |= set(re.findall(r"\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\b", code))
     # Parameter names are defined too: `function safeRender(name, fn)` is why
     # `fn()` resolves, and `(resolve) => {}` is why `resolve(...)` does.

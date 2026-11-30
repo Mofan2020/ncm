@@ -139,6 +139,35 @@ class BiliSettings:
     danmaku_font_size: int = 18
     #: How opaque the danmaku are (0.2-1.0).
     danmaku_opacity: float = 0.9
+    #: The colour every danmaku is drawn in.  -1 keeps the colour the
+    #: sender chose.
+    danmaku_color: int = -1
+    #: Speed of the scrolling danmaku, in seconds for one to cross the
+    #: picture (4-20).  Longer means slower.
+    danmaku_speed: int = 8
+    #: Where the danmaku may appear: any of "scroll", "top", "bottom".
+    #: Empty means all of them.
+    danmaku_areas: list[str] = field(default_factory=list)
+    #: How the danmaku are drawn: "normal" (overlap), "block" (they do not
+    #: cover each other) or "precise" (exact positions, no collision).
+    danmaku_display_mode: str = "normal"
+    #: Only keep the danmaku whose font size is in this range.  0 means
+    #: no bound on that side.
+    danmaku_size_min: int = 0
+    danmaku_size_max: int = 0
+    #: Only keep the danmaku in these colours (decimal, the same numbers the
+    #: API uses).  Empty means every colour.
+    danmaku_colors: list[int] = field(default_factory=list)
+    #: Words that hide a danmaku when it contains them.
+    danmaku_blocked_words: list[str] = field(default_factory=list)
+    #: Users whose danmaku are hidden, by the hash the API hands out.
+    danmaku_blocked_users: list[str] = field(default_factory=list)
+    #: How duplicates are merged: "none", "same_text" or "same_user".
+    danmaku_merge_mode: str = "none"
+    #: How many danmaku may be shown per second.  0 means no limit.
+    danmaku_density: int = 0
+    #: How many danmaku are shown in total.  0 means no limit.
+    danmaku_max_count: int = 0
     #: Download the picture and the sound as two files.
     download_audio: bool = True
     #: Put the picture and the sound back together into one .mp4 after the
@@ -197,6 +226,12 @@ class BangumiSettings:
     auto_mirror: bool = False
     #: 找播放地址用的正则。空表示用内置的那几条。
     stream_patterns: list[str] = field(default_factory=list)
+    #: 用 ECH（加密 ClientHello）连规则仓库和镜像。默认关：它需要本机
+    #: 有一个支持 ECH 的 curl，而且每个请求多花几十毫秒。该由用户自己决定。
+    ech_enabled: bool = False
+    #: 指定用哪个 curl。空表示自己找（Homebrew 的 keg-only 路径、
+    #: 系统自带的）。
+    ech_curl: str = ""
 
 
 @dataclass
@@ -655,6 +690,36 @@ class Settings:
         bili.quality = self._clamp_range(bili.quality, 0, 127, 0)
         bili.danmaku_font_size = self._clamp_range(bili.danmaku_font_size, 12, 40, 18)
         bili.danmaku_opacity = self._clamp_float(bili.danmaku_opacity, 0.2, 1.0, 0.9)
+        bili.danmaku_color = self._clamp_range(bili.danmaku_color, -1, 0xFFFFFF, -1)
+        bili.danmaku_speed = self._clamp_range(bili.danmaku_speed, 4, 20, 8)
+        bili.danmaku_size_min = self._clamp_range(bili.danmaku_size_min, 0, 100, 0)
+        bili.danmaku_size_max = self._clamp_range(bili.danmaku_size_max, 0, 100, 0)
+        if bili.danmaku_size_min and bili.danmaku_size_max:
+            # 下限比上限还大的话，区间是空的：调过来，别让一条都看不到。
+            if bili.danmaku_size_min > bili.danmaku_size_max:
+                bili.danmaku_size_min, bili.danmaku_size_max = (
+                    bili.danmaku_size_max, bili.danmaku_size_min)
+        bili.danmaku_density = self._clamp_range(bili.danmaku_density, 0, 200, 0)
+        bili.danmaku_max_count = self._clamp_range(bili.danmaku_max_count, 0, 100000, 0)
+        if bili.danmaku_display_mode not in ("normal", "block", "precise"):
+            bili.danmaku_display_mode = "normal"
+        if bili.danmaku_merge_mode not in ("none", "same_text", "same_user"):
+            bili.danmaku_merge_mode = "none"
+        if not isinstance(bili.danmaku_areas, list):
+            bili.danmaku_areas = []
+        bili.danmaku_areas = [str(area).strip() for area in bili.danmaku_areas
+                              if str(area).strip() in ("scroll", "top", "bottom")]
+        if not isinstance(bili.danmaku_colors, list):
+            bili.danmaku_colors = []
+        bili.danmaku_colors = [int(color) for color in bili.danmaku_colors
+                               if isinstance(color, int) and not isinstance(color, bool)
+                               and 0 <= color <= 0xFFFFFF]
+        for name in ("danmaku_blocked_words", "danmaku_blocked_users"):
+            value = getattr(bili, name)
+            if not isinstance(value, list):
+                value = []
+            setattr(bili, name, [str(item).strip() for item in value
+                                 if str(item or "").strip()])
         for flag in ("danmaku_enabled", "download_audio", "separate_player_window",
                      "merge_audio", "report_playback", "resume_playback",
                      "hires_enabled"):
@@ -681,6 +746,8 @@ class Settings:
             bangumi.rule_repos, fallback=["https://github.com/Predidit/KazumiRules"], limit=10)
         bangumi.stream_patterns = _clean_string_list(bangumi.stream_patterns, limit=20)
         bangumi.active_rule = str(bangumi.active_rule or "").strip()[:80]
+        bangumi.ech_enabled = _as_bool(bangumi.ech_enabled)
+        bangumi.ech_curl = str(bangumi.ech_curl or "").strip()[:400]
 
         pixiv = self._data.pixiv
         mode = str(pixiv.nsfw_mode or "").strip().lower()

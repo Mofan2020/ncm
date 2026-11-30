@@ -65,6 +65,18 @@ def _clear_probe_cache():
     ech._ECH_SUPPORT_CACHE.clear()
 
 
+@pytest.fixture(autouse=True)
+def _only_the_given_curl(monkeypatch):
+    """探测只看测试自己给的那个 curl。
+
+    机器上装着别的 curl 时（Homebrew 那个带 --ech），不隔离的话探测会转
+    而找到它，测试的结果就跟着机器的运气走：这台机器红、CI 上绿。
+    """
+    monkeypatch.setattr(ech, "ECH_CURL_CANDIDATES", ())
+    monkeypatch.setattr(ech, "USER_ECH_CURL", "")
+    monkeypatch.setattr(ech.shutil, "which", lambda name: None)
+
+
 # ------------------------------------------------------------------ 探测
 def test_a_curl_with_ech_is_found(tmp_path: Path):
     path = write_curl(tmp_path, "curl", FAKE_ECH_CURL)

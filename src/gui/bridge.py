@@ -365,6 +365,20 @@ class GuiBridge:
                 "danmaku_enabled": self.settings.bili.danmaku_enabled,
                 "danmaku_font_size": self.settings.bili.danmaku_font_size,
                 "danmaku_opacity": self.settings.bili.danmaku_opacity,
+                "danmaku_color": self.settings.bili.danmaku_color,
+                # 弹幕个性化：少一个键，设置面板读回来就少一项，用户改完
+                # 看着像生效了，其实什么都没存。
+                "danmaku_speed": self.settings.bili.danmaku_speed,
+                "danmaku_areas": list(self.settings.bili.danmaku_areas),
+                "danmaku_display_mode": self.settings.bili.danmaku_display_mode,
+                "danmaku_size_min": self.settings.bili.danmaku_size_min,
+                "danmaku_size_max": self.settings.bili.danmaku_size_max,
+                "danmaku_colors": list(self.settings.bili.danmaku_colors),
+                "danmaku_blocked_words": list(self.settings.bili.danmaku_blocked_words),
+                "danmaku_blocked_users": list(self.settings.bili.danmaku_blocked_users),
+                "danmaku_merge_mode": self.settings.bili.danmaku_merge_mode,
+                "danmaku_density": self.settings.bili.danmaku_density,
+                "danmaku_max_count": self.settings.bili.danmaku_max_count,
                 "download_audio": self.settings.bili.download_audio,
                 "merge_audio": self.settings.bili.merge_audio,
                 "download_dir": self.settings.bili.download_dir or self._download_dir(),
@@ -392,7 +406,15 @@ class GuiBridge:
             elif category == "bili":
                 self.settings.update_bili(**self._clean(data, {
                     "quality", "danmaku_enabled", "danmaku_font_size",
-                    "danmaku_opacity", "download_audio", "merge_audio",
+                    "danmaku_opacity",
+                    # 弹幕个性化。不在这张表里的话，设置里改了也不生效。
+                    "danmaku_color", "danmaku_speed", "danmaku_areas",
+                    "danmaku_display_mode", "danmaku_size_min",
+                    "danmaku_size_max", "danmaku_colors",
+                    "danmaku_blocked_words", "danmaku_blocked_users",
+                    "danmaku_merge_mode", "danmaku_density",
+                    "danmaku_max_count",
+                    "download_audio", "merge_audio",
                     "download_dir", "separate_player_window",
                     # 少了这几个，播放上报、续播的开关和两个关键词栏点保存就没反应。
                     "report_playback", "resume_playback",

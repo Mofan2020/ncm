@@ -3003,10 +3003,17 @@ overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 .bili-danmaku-live {
     position: absolute; left: 0; top: 14%; white-space: nowrap;
     text-shadow: 0 1px 2px rgba(0, 0, 0, .75);
-    animation: bili-danmaku-move 8s linear forwards;
+    /* The crossing time is a setting, so it comes from the element. */
+    animation: bili-danmaku-move var(--bili-duration, 8s) linear forwards;
 }
 .bili-danmaku-live.is-bottom { top: auto; bottom: 14%; left: 50%; transform: translateX(-50%); animation: none; }
 .bili-danmaku-live.is-top { top: 6%; left: 50%; transform: translateX(-50%); animation: none; }
+/* "block" and "precise" keep the danmaku off each other's lines: the
+   fixed ones stack instead of sitting in the middle. */
+.bili-danmaku-live.is-blocked.is-top,
+.bili-danmaku-live.is-blocked.is-bottom {
+    left: 0; transform: none; text-align: left; padding-left: 12px;
+}
 @keyframes bili-danmaku-move {
     /* The start is the right edge of the picture, not of the window: the
        layer is narrower than the window, and starting further away made

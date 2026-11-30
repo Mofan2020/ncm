@@ -39,34 +39,63 @@
 
 模块不碰 GUI，也不直接发网络请求：数据从 :class:`NeteaseAPI` 的公开方法读，
 写操作也只用它的公开方法，所以测试可以拿假 API 对象跑（``tests/test_account_backup.py``）。
+
+**节（section）**：备份里的数据被切成若干「节」，导出和导入都以节为单位。
+:data:`SECTIONS` 是唯一的清单，每一节记着它在备份文件里的位置、它属于哪个
+来源，以及界面上该显示的名字。导出时勾哪几节就只读哪几节（没勾的节连
+请求都不发），文件里也只写那几节；导入时同样可以只恢复其中几节。
+
+**冲突**：备份里的东西跟当前账号/本机已经有的撞上了，就叫冲突。三种处理
+方式由用户挑：
+
+``skip``
+    跳过冲突的那一条，保留当前账号/本机的那一份。
+``merge``
+    合并。歌单按歌曲 id 去重后补齐，本机播放次数取较大的那个。
+``overwrite``
+    覆盖。歌单的歌曲列表换成备份里的那份（多出来的删掉），本机播放次数
+    直接用备份里的值（可以比本机的小）。
+
+云端收藏、关注的歌手这类**集合**没有「覆盖」的含义——备份里没有的歌在
+账号里照样留着，所以这三档对它们的结果一样：只补齐缺的。
 """
 from __future__ import annotations
 
 import json
 import os
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 __all__ = [
+    "ALL_SECTIONS",
     "BACKUP_FORMAT",
     "BACKUP_VERSION",
     "BACKUP_SUFFIX",
+    "CONFLICT_MERGE",
+    "CONFLICT_OVERWRITE",
+    "CONFLICT_POLICIES",
+    "CONFLICT_SKIP",
     "SOURCE_CLOUD",
     "SOURCE_CACHE",
     "SOURCE_MISSING",
     "BackupError",
     "BackupFormatError",
+    "BackupSection",
     "apply_import",
     "default_backup_name",
     "export_account_data",
-    "export_bilibili_data",
     "export_bangumi_data",
+    "export_bilibili_data",
     "export_pixiv_data",
+    "normalize_sections",
     "plan_import",
     "read_backup_file",
+    "section_item_count",
+    "sections_in_payload",
     "write_backup_file",
 ]
 
@@ -85,7 +114,10 @@ BACKUP_FORMAT = "ncm-account-backup"
 #: 4 增加了 ``bilibili`` 一节（B站账号和收藏夹）。3 版的文件照样能读：
 #: 读不到这一节就当没有，别的部分照常导入。``pixiv`` 一节加在 4 里——
 #: 它同样可以缺，缺了就跳过，所以不再单独升版本号。
-BACKUP_VERSION = 4
+#:
+#: 5 增加了 ``sections``（这份文件带了哪几节），导出和导入都能按节挑选。
+#: 4 版的文件没有这个字段，就按内容里有没有那几块来判断，行为跟从前一样。
+BACKUP_VERSION = 5
 
 #: 备份文件的后缀。
 BACKUP_SUFFIX = ".ncmbk"
@@ -98,6 +130,185 @@ SOURCE_CACHE = "cache"
 
 #: 某一节数据的来源：哪儿都没有。
 SOURCE_MISSING = "missing"
+
+#: 冲突的处理方式：跳过——保留当前账号/本机的那一份。
+CONFLICT_SKIP = "skip"
+
+#: 冲突的处理方式：合并——歌单按歌曲 id 去重后补齐，播放次数取较大的。
+CONFLICT_MERGE = "merge"
+
+#: 冲突的处理方式：覆盖——备份里的那份直接替换当前的（可以更小）。
+CONFLICT_OVERWRITE = "overwrite"
+
+#: 全部冲突处理方式，顺序就是界面上显示的顺序。
+CONFLICT_POLICIES = (CONFLICT_SKIP, CONFLICT_MERGE, CONFLICT_OVERWRITE)
+
+#: 进度阶段名。前端按这些名字取 i18n 文案。
+PHASE_ACCOUNT = "account"
+PHASE_FAVORITES = "favorites"
+PHASE_PLAYLISTS = "playlists"
+PHASE_SONGS = "songs"
+PHASE_ARTISTS = "artists"
+PHASE_ALBUMS = "albums"
+PHASE_DJRADIOS = "djradios"
+PHASE_MVS = "mvs"
+PHASE_RECORD = "record"
+PHASE_LOCAL = "local"
+PHASE_BILI = "bilibili"
+PHASE_BANGUMI = "bangumi"
+PHASE_PIXIV = "pixiv"
+
+#: 网易云那一组。
+GROUP_NETEASE = "netease"
+
+#: B站那一组。
+GROUP_BILIBILI = "bilibili"
+
+#: 番剧那一组。
+GROUP_BANGUMI = "bangumi"
+
+#: Pixiv 那一组。
+GROUP_PIXIV = "pixiv"
+
+
+@dataclass(frozen=True)
+class BackupSection:
+    """备份里可以单独挑的一段数据。
+
+    ``key`` 是这一节的编号（界面上和备份文件里都用它），``path`` 是它在
+    备份文件里的位置，``label_key`` 是界面上显示名字时用的翻译键。
+    """
+
+    key: str
+    group: str
+    path: tuple[str, ...]
+    label_key: str
+    source_key: str = ""
+    #: 账号资料只是「这份备份是谁做的」，恢复不了什么，导入时只作参考。
+    informational: bool = False
+
+
+def _section(key: str, group: str, path: tuple[str, ...], *,
+             source_key: str = "", informational: bool = False) -> BackupSection:
+    """建一节。翻译键由编号推出来，省得两处对不上。"""
+    return BackupSection(
+        key=key,
+        group=group,
+        path=path,
+        label_key=f"backup.section.{key}",
+        source_key=source_key,
+        informational=informational,
+    )
+
+
+#: 备份文件里所有的节。导出和导入都按这张表来。
+SECTIONS: tuple[BackupSection, ...] = (
+    _section("netease.account", GROUP_NETEASE, ("account",),
+             source_key=PHASE_ACCOUNT, informational=True),
+    _section("netease.favorites", GROUP_NETEASE, ("liked_song_ids",),
+             source_key=PHASE_FAVORITES),
+    _section("netease.playlists", GROUP_NETEASE, ("playlists",),
+             source_key=PHASE_PLAYLISTS),
+    _section("netease.artists", GROUP_NETEASE, ("followed_artists",),
+             source_key=PHASE_ARTISTS),
+    _section("netease.albums", GROUP_NETEASE, ("liked_albums",),
+             source_key=PHASE_ALBUMS),
+    _section("netease.djradios", GROUP_NETEASE, ("subscribed_djradios",),
+             source_key=PHASE_DJRADIOS),
+    _section("netease.mvs", GROUP_NETEASE, ("liked_mvs",),
+             source_key=PHASE_MVS),
+    _section("netease.record", GROUP_NETEASE, ("play_record",),
+             source_key=PHASE_RECORD),
+    _section("netease.local", GROUP_NETEASE, ("local_state",),
+             source_key=PHASE_LOCAL),
+    _section("bilibili.account", GROUP_BILIBILI, ("bilibili", "account"),
+             informational=True),
+    _section("bilibili.folders", GROUP_BILIBILI, ("bilibili", "folders")),
+    _section("bangumi.favorites", GROUP_BANGUMI, ("bangumi", "favorites")),
+    _section("bangumi.history", GROUP_BANGUMI, ("bangumi", "history")),
+    _section("pixiv.account", GROUP_PIXIV, ("pixiv", "account"),
+             informational=True),
+    _section("pixiv.bookmarks", GROUP_PIXIV, ("pixiv", "bookmarks")),
+    _section("pixiv.following", GROUP_PIXIV, ("pixiv", "following")),
+)
+
+#: 所有的节编号。
+ALL_SECTIONS: tuple[str, ...] = tuple(section.key for section in SECTIONS)
+
+#: 按编号查节。
+SECTION_BY_KEY: dict[str, BackupSection] = {section.key: section
+                                             for section in SECTIONS}
+
+#: 本机记录这一节里的三块。
+LOCAL_STATE_PARTS = ("play_counts", "favorites", "recent")
+
+
+def normalize_sections(sections: Iterable[str] | None) -> list[str]:
+    """把外面给的节编号整理成一张干净的表。
+
+    认不出来的编号丢掉，重复的去掉，剩下的按 :data:`SECTIONS` 的顺序排——
+    这样文件里节的顺序永远是一样的，diff 出来也好看。
+    """
+    wanted = {str(item) for item in sections or []}
+    return [key for key in ALL_SECTIONS if key in wanted]
+
+
+def _wanted_in_group(sections: Iterable[str] | None, group: str) -> set[str]:
+    """某一组里被选中的节。没给选择就是全都要。"""
+    if sections is None:
+        return {section.key for section in SECTIONS if section.group == group}
+    wanted = {str(item) for item in sections}
+    return {section.key for section in SECTIONS
+            if section.group == group and section.key in wanted}
+
+
+def _payload_value(payload: dict[str, Any], path: tuple[str, ...]) -> Any:
+    """按路径取备份文件里的值，取不到就是 ``None``。"""
+    node: Any = payload
+    for part in path:
+        if not isinstance(node, dict):
+            return None
+        node = node.get(part)
+    return node
+
+
+def _present_sections(payload: dict[str, Any]) -> list[str]:
+    """备份文件里实际带着哪几节（看内容，不看清单）。"""
+    present = []
+    for section in SECTIONS:
+        if _payload_value(payload, section.path) is not None:
+            present.append(section.key)
+    return present
+
+
+def sections_in_payload(payload: dict[str, Any]) -> list[str]:
+    """这份备份文件里带着哪几节。
+
+    第 5 版开始文件里有一份节清单（``sections``），直接照它答；老文件没有
+    清单，就看内容里有没有那几块。
+    """
+    listed = payload.get("sections")
+    if isinstance(listed, list):
+        known = {str(item) for item in listed}
+        return [key for key in ALL_SECTIONS if key in known]
+    return _present_sections(payload)
+
+
+def section_item_count(payload: dict[str, Any], key: str) -> int:
+    """一节里有多少条东西。给导入前的预览用。"""
+    section = SECTION_BY_KEY.get(key)
+    if section is None:
+        return 0
+    value = _payload_value(payload, section.path)
+    if value is None:
+        return 0
+    if section.key == "netease.local" and isinstance(value, dict):
+        return sum(len(value.get(part) or []) for part in LOCAL_STATE_PARTS)
+    if isinstance(value, list):
+        return len(value)
+    if isinstance(value, dict):
+        return 1
+    return 0
 
 #: 一个云端读取最多试几次。限流（405）几秒后就过去了，所以要重试；
 #: 封号 / 会话失效（401、301）重试也没用，见 :func:`_is_fatal`.
@@ -315,6 +526,7 @@ def export_account_data(
     cloud_profile: Callable[[], dict[str, Any] | None] | None = None,
     cache: Any = None,
     local: dict[str, Any] | None = None,
+    sections: Iterable[str] | None = None,
     progress: Callable[[str, int, int], None] | None = None,
     sleep: Callable[[float], None] = time.sleep,
     attempts: int = DEFAULT_ATTEMPTS,
@@ -329,6 +541,10 @@ def export_account_data(
     不到的时候从它那里兜底。``local`` 是本机的 :meth:`Library.exportable_state`
     给的播放次数 / 收藏 / 最近播放。
 
+    ``sections`` 是要导出的节（见 :data:`SECTIONS`）的编号。``None`` 表示
+    全导。**没被选中的节不发请求**：不选歌单就不会去读每个歌单的歌曲，
+    不选收藏就不会去读云端收藏。返回的字典里也只出现被选中的节。
+
     返回的就是要写进文件的那个字典：``format``、``version``、``sources``
     （每一节的来源）、``account``、``liked_song_ids``、``playlists``、
     ``followed_artists``、``local_state`` 和 ``errors``（读失败的说明）。
@@ -337,209 +553,244 @@ def export_account_data(
     account = dict(account or {})
     errors: list[dict[str, str]] = []
     sources: dict[str, str] = {}
+    wanted = _wanted_in_group(sections, GROUP_NETEASE)
 
     def report(phase: str, current: int, total: int) -> None:
         if progress is not None:
             progress(phase, current, total)
 
     # -- 账号资料 ---------------------------------------------------------
-    report(PHASE_ACCOUNT, 0, 1)
-    profile: dict[str, Any] = {}
-    reader = cloud_profile or (lambda: _read_cloud_profile(api, uid))
-    try:
-        fetched = reader()
-    except Exception as exc:
-        fetched = None
-        errors.append({"section": PHASE_ACCOUNT, "message": str(exc)})
-    if isinstance(fetched, dict) and fetched:
-        profile = fetched
-        sources[PHASE_ACCOUNT] = SOURCE_CLOUD
-    if not profile:
-        # 云端读不到就退到本地会话里的账号信息（登录时读到的）。
-        profile = dict(account.get("profile") or {})
-        sources[PHASE_ACCOUNT] = SOURCE_CACHE if profile else SOURCE_MISSING
-    account_section = {
-        "user_id": str(account.get("user_id") or uid),
-        "nickname": str(account.get("nickname") or profile.get("nickname") or ""),
-        "avatar_url": str(account.get("avatar_url") or profile.get("avatarUrl") or ""),
-        "vip_type": account.get("vip_type") if account.get("vip_type") is not None
-        else profile.get("vipType", 0),
-        "level": profile.get("level"),
-        "listen_songs": profile.get("listenSongs"),
-        "listen_days": profile.get("listenDays"),
-        "register_time": (profile.get("regTime") or profile.get("registerTime")
-                          or profile.get("createTime")),
-        "profile": profile,
-    }
-    report(PHASE_ACCOUNT, 1, 1)
+    account_section: dict[str, Any] = {}
+    if "netease.account" in wanted:
+        report(PHASE_ACCOUNT, 0, 1)
+        profile: dict[str, Any] = {}
+        reader = cloud_profile or (lambda: _read_cloud_profile(api, uid))
+        try:
+            fetched = reader()
+        except Exception as exc:
+            fetched = None
+            errors.append({"section": PHASE_ACCOUNT, "message": str(exc)})
+        if isinstance(fetched, dict) and fetched:
+            profile = fetched
+            sources[PHASE_ACCOUNT] = SOURCE_CLOUD
+        if not profile:
+            # 云端读不到就退到本地会话里的账号信息（登录时读到的）。
+            profile = dict(account.get("profile") or {})
+            sources[PHASE_ACCOUNT] = SOURCE_CACHE if profile else SOURCE_MISSING
+        account_section = {
+            "user_id": str(account.get("user_id") or uid),
+            "nickname": str(account.get("nickname") or profile.get("nickname") or ""),
+            "avatar_url": str(account.get("avatar_url") or profile.get("avatarUrl") or ""),
+            "vip_type": account.get("vip_type") if account.get("vip_type") is not None
+            else profile.get("vipType", 0),
+            "level": profile.get("level"),
+            "listen_songs": profile.get("listenSongs"),
+            "listen_days": profile.get("listenDays"),
+            "register_time": (profile.get("regTime") or profile.get("registerTime")
+                              or profile.get("createTime")),
+            "profile": profile,
+        }
+        report(PHASE_ACCOUNT, 1, 1)
 
     # -- 歌单列表（同时也是「云端还通不通」的探针）------------------------
     # 每个账号都有「我喜欢的音乐」，所以读到空列表 = 这一节读失败了，
     # 不是真的没有歌单。
-    report(PHASE_PLAYLISTS, 0, 1)
-    raw_playlists, playlists_error = _retry(
-        "playlists",
-        lambda: api.get_user_playlists_all(uid, fresh=True) or None,
-        attempts=attempts, delay=retry_delay, sleep=sleep,
-    )
-    cloud_alive = bool(raw_playlists)
-    if cloud_alive:
-        sources[PHASE_PLAYLISTS] = SOURCE_CLOUD
-        entries = [_playlist_entry(raw, uid) for raw in raw_playlists
-                   if isinstance(raw, dict)]
-    else:
-        cached = _cached_playlists(cache, uid)
-        entries = [_playlist_entry(raw, uid) for raw in cached]
-        sources[PHASE_PLAYLISTS] = SOURCE_CACHE if entries else SOURCE_MISSING
-        errors.append({"section": PHASE_PLAYLISTS, "message": playlists_error})
-    report(PHASE_PLAYLISTS, 1, 1)
+    #
+    # 歌单列表不只服务于歌单那一节：云端收藏要拿它当探针，也要拿
+    # 「我喜欢的音乐」的曲目数来分辨「读失败」和「真的没收藏」。所以
+    # 选了收藏也会读一次列表——一次请求，不多。
+    entries: list[dict[str, Any]] = []
+    cloud_alive = False
+    if "netease.playlists" in wanted or "netease.favorites" in wanted:
+        report(PHASE_PLAYLISTS, 0, 1)
+        raw_playlists, playlists_error = _retry(
+            "playlists",
+            lambda: api.get_user_playlists_all(uid, fresh=True) or None,
+            attempts=attempts, delay=retry_delay, sleep=sleep,
+        )
+        cloud_alive = bool(raw_playlists)
+        if cloud_alive:
+            sources[PHASE_PLAYLISTS] = SOURCE_CLOUD
+            entries = [_playlist_entry(raw, uid) for raw in raw_playlists
+                       if isinstance(raw, dict)]
+        else:
+            cached = _cached_playlists(cache, uid)
+            entries = [_playlist_entry(raw, uid) for raw in cached]
+            sources[PHASE_PLAYLISTS] = SOURCE_CACHE if entries else SOURCE_MISSING
+            errors.append({"section": PHASE_PLAYLISTS, "message": playlists_error})
+        report(PHASE_PLAYLISTS, 1, 1)
 
     # -- 云端收藏 ---------------------------------------------------------
-    report(PHASE_FAVORITES, 0, 1)
-    expected = next((item["track_count"] for item in entries
-                     if item["special_type"] == 5), 0)
-    liked_ids, liked_error = _read_liked(api, uid, expected, cloud_alive=cloud_alive,
-                                          attempts=attempts, delay=retry_delay,
-                                          sleep=sleep)
-    if liked_error:
-        cached = _cached_liked(cache, entries)
-        if cached:
-            liked_ids = cached
-            sources[PHASE_FAVORITES] = SOURCE_CACHE
+    liked_ids: list[str] = []
+    if "netease.favorites" in wanted:
+        report(PHASE_FAVORITES, 0, 1)
+        expected = next((item["track_count"] for item in entries
+                         if item["special_type"] == 5), 0)
+        liked_ids, liked_error = _read_liked(api, uid, expected, cloud_alive=cloud_alive,
+                                              attempts=attempts, delay=retry_delay,
+                                              sleep=sleep)
+        if liked_error:
+            cached = _cached_liked(cache, entries)
+            if cached:
+                liked_ids = cached
+                sources[PHASE_FAVORITES] = SOURCE_CACHE
+            else:
+                liked_ids = []
+                sources[PHASE_FAVORITES] = SOURCE_MISSING
+            errors.append({"section": PHASE_FAVORITES, "message": liked_error})
         else:
-            liked_ids = []
-            sources[PHASE_FAVORITES] = SOURCE_MISSING
-        errors.append({"section": PHASE_FAVORITES, "message": liked_error})
-    else:
-        sources[PHASE_FAVORITES] = SOURCE_CLOUD
-    report(PHASE_FAVORITES, 1, 1)
+            sources[PHASE_FAVORITES] = SOURCE_CLOUD
+        report(PHASE_FAVORITES, 1, 1)
 
     # -- 每个歌单的歌曲 id -------------------------------------------------
-    total = len(entries)
-    batch = max(1, int(playlist_batch))
-    for index, entry in enumerate(entries):
-        report(PHASE_SONGS, index, total)
-        song_ids: list[str] | None = None
-        songs_error = ""
-        if cloud_alive:
-            song_ids, songs_error = _playlist_song_ids(api, entry, attempts=attempts,
-                                                        delay=retry_delay, sleep=sleep)
-        else:
-            songs_error = "cloud unreachable"
-        if song_ids is None:
-            cached = _cached_tracks(cache, entry["id"])
-            if cached:
-                entry["song_ids"] = cached
-                entry["song_ids_source"] = SOURCE_CACHE
+    if "netease.playlists" in wanted:
+        total = len(entries)
+        batch = max(1, int(playlist_batch))
+        for index, entry in enumerate(entries):
+            report(PHASE_SONGS, index, total)
+            song_ids: list[str] | None = None
+            songs_error = ""
+            if cloud_alive:
+                song_ids, songs_error = _playlist_song_ids(api, entry, attempts=attempts,
+                                                            delay=retry_delay, sleep=sleep)
             else:
-                entry["song_ids"] = []
-                entry["song_ids_source"] = SOURCE_MISSING
-            errors.append({"section": f"playlist:{entry['id']}",
-                           "message": songs_error})
-        else:
-            entry["song_ids"] = song_ids
-            entry["song_ids_source"] = SOURCE_CLOUD
-        if (index + 1) % batch == 0 and index + 1 < total:
-            # 分批读，中间歇一下，别把服务器打爆。
-            sleep(playlist_pause)
-    report(PHASE_SONGS, total, total)
+                songs_error = "cloud unreachable"
+            if song_ids is None:
+                cached = _cached_tracks(cache, entry["id"])
+                if cached:
+                    entry["song_ids"] = cached
+                    entry["song_ids_source"] = SOURCE_CACHE
+                else:
+                    entry["song_ids"] = []
+                    entry["song_ids_source"] = SOURCE_MISSING
+                errors.append({"section": f"playlist:{entry['id']}",
+                               "message": songs_error})
+            else:
+                entry["song_ids"] = song_ids
+                entry["song_ids_source"] = SOURCE_CLOUD
+            if (index + 1) % batch == 0 and index + 1 < total:
+                # 分批读，中间歇一下，别把服务器打爆。
+                sleep(playlist_pause)
+        report(PHASE_SONGS, total, total)
 
     # -- 关注的歌手 ---------------------------------------------------------
-    report(PHASE_ARTISTS, 0, 1)
-    artists, artists_error = _read_followed_artists(api, attempts=attempts,
-                                                     delay=retry_delay, sleep=sleep)
-    if artists_error:
-        sources[PHASE_ARTISTS] = SOURCE_MISSING
-        errors.append({"section": PHASE_ARTISTS, "message": artists_error})
-    else:
-        sources[PHASE_ARTISTS] = SOURCE_CLOUD
-    report(PHASE_ARTISTS, 1, 1)
+    artists: list[dict[str, Any]] = []
+    if "netease.artists" in wanted:
+        report(PHASE_ARTISTS, 0, 1)
+        artists, artists_error = _read_followed_artists(api, attempts=attempts,
+                                                         delay=retry_delay, sleep=sleep)
+        if artists_error:
+            sources[PHASE_ARTISTS] = SOURCE_MISSING
+            errors.append({"section": PHASE_ARTISTS, "message": artists_error})
+        else:
+            sources[PHASE_ARTISTS] = SOURCE_CLOUD
+        report(PHASE_ARTISTS, 1, 1)
 
     # -- 收藏的专辑 / 订阅的电台 / 收藏的 MV --------------------------------
     # 这三节接口形状一样：一个列表接口回答 data / djRadios，翻页到没有为止。
-    report(PHASE_ALBUMS, 0, 1)
-    albums, albums_error = _read_saved_collection(
-        lambda offset: api.get_liked_albums(uid, limit=SAVED_PAGE, offset=offset),
-        "albums", ("id",), ("name",))
-    if albums_error:
-        sources[PHASE_ALBUMS] = SOURCE_MISSING
-        errors.append({"section": PHASE_ALBUMS, "message": albums_error})
-    else:
-        sources[PHASE_ALBUMS] = SOURCE_CLOUD
-    report(PHASE_ALBUMS, 1, 1)
+    albums: list[dict[str, Any]] = []
+    if "netease.albums" in wanted:
+        report(PHASE_ALBUMS, 0, 1)
+        albums, albums_error = _read_saved_collection(
+            lambda offset: api.get_liked_albums(uid, limit=SAVED_PAGE, offset=offset),
+            "albums", ("id",), ("name",))
+        if albums_error:
+            sources[PHASE_ALBUMS] = SOURCE_MISSING
+            errors.append({"section": PHASE_ALBUMS, "message": albums_error})
+        else:
+            sources[PHASE_ALBUMS] = SOURCE_CLOUD
+        report(PHASE_ALBUMS, 1, 1)
 
-    report(PHASE_DJRADIOS, 0, 1)
-    djradios, djradios_error = _read_saved_collection(
-        lambda offset: api.get_subscribed_djradios(uid, limit=SAVED_PAGE,
-                                                   offset=offset),
-        "djradios", ("id",), ("name",))
-    if djradios_error:
-        sources[PHASE_DJRADIOS] = SOURCE_MISSING
-        errors.append({"section": PHASE_DJRADIOS, "message": djradios_error})
-    else:
-        sources[PHASE_DJRADIOS] = SOURCE_CLOUD
-    report(PHASE_DJRADIOS, 1, 1)
+    djradios: list[dict[str, Any]] = []
+    if "netease.djradios" in wanted:
+        report(PHASE_DJRADIOS, 0, 1)
+        djradios, djradios_error = _read_saved_collection(
+            lambda offset: api.get_subscribed_djradios(uid, limit=SAVED_PAGE,
+                                                       offset=offset),
+            "djradios", ("id",), ("name",))
+        if djradios_error:
+            sources[PHASE_DJRADIOS] = SOURCE_MISSING
+            errors.append({"section": PHASE_DJRADIOS, "message": djradios_error})
+        else:
+            sources[PHASE_DJRADIOS] = SOURCE_CLOUD
+        report(PHASE_DJRADIOS, 1, 1)
 
-    report(PHASE_MVS, 0, 1)
-    mvs, mvs_error = _read_saved_collection(
-        lambda offset: api.get_subscribed_mvs(uid, limit=SAVED_PAGE, offset=offset),
-        "mvs", ("vid", "id"), ("title", "name"))
-    if mvs_error:
-        sources[PHASE_MVS] = SOURCE_MISSING
-        errors.append({"section": PHASE_MVS, "message": mvs_error})
-    else:
-        sources[PHASE_MVS] = SOURCE_CLOUD
-    report(PHASE_MVS, 1, 1)
+    mvs: list[dict[str, Any]] = []
+    if "netease.mvs" in wanted:
+        report(PHASE_MVS, 0, 1)
+        mvs, mvs_error = _read_saved_collection(
+            lambda offset: api.get_subscribed_mvs(uid, limit=SAVED_PAGE, offset=offset),
+            "mvs", ("vid", "id"), ("title", "name"))
+        if mvs_error:
+            sources[PHASE_MVS] = SOURCE_MISSING
+            errors.append({"section": PHASE_MVS, "message": mvs_error})
+        else:
+            sources[PHASE_MVS] = SOURCE_CLOUD
+        report(PHASE_MVS, 1, 1)
 
     # -- 云端的听歌排行（带播放次数）----------------------------------------
     # 这是服务器那边记的播放次数，比本机的全。导入时只写进本机的计数，
     # 不会向网易云报告——本地记录想怎么改就怎么改。
-    report(PHASE_RECORD, 0, 1)
     record: list[dict[str, Any]] = []
-    record_error = ""
-    try:
-        raw_record = api.get_play_record(uid, scope="all")
-        record = [dict(item) for item in (raw_record or [])
-                  if isinstance(item, dict)]
-    except Exception as exc:
-        record_error = str(exc)
-    if record_error:
-        sources[PHASE_RECORD] = SOURCE_MISSING
-        errors.append({"section": PHASE_RECORD, "message": record_error})
-    else:
-        sources[PHASE_RECORD] = SOURCE_CLOUD
-    report(PHASE_RECORD, 1, 1)
+    if "netease.record" in wanted:
+        report(PHASE_RECORD, 0, 1)
+        record_error = ""
+        try:
+            raw_record = api.get_play_record(uid, scope="all")
+            record = [dict(item) for item in (raw_record or [])
+                      if isinstance(item, dict)]
+        except Exception as exc:
+            record_error = str(exc)
+        if record_error:
+            sources[PHASE_RECORD] = SOURCE_MISSING
+            errors.append({"section": PHASE_RECORD, "message": record_error})
+        else:
+            sources[PHASE_RECORD] = SOURCE_CLOUD
+        report(PHASE_RECORD, 1, 1)
 
     # -- 本机状态（播放次数 / 收藏 / 最近播放）--------------------------------
     # 云端没有对应的东西，所以它们的来源永远是本地；导入时也只写回本地，
     # 不会向网易云报告。
-    report(PHASE_LOCAL, 0, 1)
-    local_state = _local_state(local)
-    sources[PHASE_LOCAL] = SOURCE_CACHE if local_state else SOURCE_MISSING
-    report(PHASE_LOCAL, 1, 1)
+    local_state: dict[str, Any] = {}
+    if "netease.local" in wanted:
+        report(PHASE_LOCAL, 0, 1)
+        local_state = _local_state(local)
+        sources[PHASE_LOCAL] = SOURCE_CACHE if local_state else SOURCE_MISSING
+        report(PHASE_LOCAL, 1, 1)
 
-    return {
+    payload: dict[str, Any] = {
         "format": BACKUP_FORMAT,
         "version": BACKUP_VERSION,
         "created_at": datetime.now().isoformat(timespec="seconds"),
         "app_version": _app_version(),
         "sources": sources,
-        "account": account_section,
-        "liked_song_ids": list(liked_ids),
-        "playlists": entries,
-        "followed_artists": artists,
-        "liked_albums": albums,
-        "subscribed_djradios": djradios,
-        "liked_mvs": mvs,
-        "play_record": record,
-        "local_state": local_state,
         "errors": errors,
     }
+    if "netease.account" in wanted:
+        payload["account"] = account_section
+    if "netease.favorites" in wanted:
+        payload["liked_song_ids"] = list(liked_ids)
+    if "netease.playlists" in wanted:
+        payload["playlists"] = entries
+    if "netease.artists" in wanted:
+        payload["followed_artists"] = artists
+    if "netease.albums" in wanted:
+        payload["liked_albums"] = albums
+    if "netease.djradios" in wanted:
+        payload["subscribed_djradios"] = djradios
+    if "netease.mvs" in wanted:
+        payload["liked_mvs"] = mvs
+    if "netease.record" in wanted:
+        payload["play_record"] = record
+    if "netease.local" in wanted:
+        payload["local_state"] = local_state
+    return payload
 
 
 def export_bilibili_data(
     bili: Any,
     *,
+    sections: Iterable[str] | None = None,
     progress: Callable[[str, int, int], None] | None = None,
     sleep: Callable[[float], None] = time.sleep,
     page_size: int = BILI_FOLDER_PAGE,
@@ -549,6 +800,9 @@ def export_bilibili_data(
     ``bili`` 是 :class:`~src.core.bilibili.BiliClient`（或任何长得一样的
     假对象）。读不到就返回空的一节，**不让整次导出失败**：网易云那半边
     照样能导出。
+
+    ``sections`` 是要导出的节（见 :data:`SECTIONS`）。``None`` 表示全导。
+    只选收藏夹就不读账号资料，只选账号资料就不去翻收藏夹里的视频。
 
     返回的这一节长这样：
 
@@ -563,25 +817,35 @@ def export_bilibili_data(
     errors: list[dict[str, str]] = []
     account: dict[str, Any] = {}
     folders: list[dict[str, Any]] = []
+    wanted = _wanted_in_group(sections, GROUP_BILIBILI)
 
     def report(phase: str, current: int, total: int) -> None:
         if progress is not None:
             progress(phase, current, total)
 
-    report(PHASE_BILI, 0, 1)
-    try:
-        info = bili.account_info() or {}
-    except Exception as exc:
-        info = {}
-        errors.append({"section": PHASE_BILI, "message": str(exc)})
-    if info.get("logged_in"):
-        account = {
-            "mid": str(info.get("mid") or ""),
-            "uname": str(info.get("uname") or ""),
-            "face": str(info.get("face") or ""),
-            "level": int(info.get("level") or 0),
-            "vip_status": int(info.get("vip_status") or 0),
-            "vip_label": str(info.get("vip_label") or ""),
+    if "bilibili.account" in wanted:
+        report(PHASE_BILI, 0, 1)
+        try:
+            info = bili.account_info() or {}
+        except Exception as exc:
+            info = {}
+            errors.append({"section": PHASE_BILI, "message": str(exc)})
+        if info.get("logged_in"):
+            account = {
+                "mid": str(info.get("mid") or ""),
+                "uname": str(info.get("uname") or ""),
+                "face": str(info.get("face") or ""),
+                "level": int(info.get("level") or 0),
+                "vip_status": int(info.get("vip_status") or 0),
+                "vip_label": str(info.get("vip_label") or ""),
+            }
+        report(PHASE_BILI, 1, 1)
+
+    if "bilibili.folders" not in wanted:
+        return {
+            "account": account,
+            "folders": folders,
+            "errors": errors,
         }
 
     try:
@@ -649,12 +913,15 @@ def export_bilibili_data(
 def export_bangumi_data(
     store: Any,
     *,
+    sections: Iterable[str] | None = None,
     progress: Callable[[str, int, int], None] | None = None,
 ) -> dict[str, Any]:
     """把 Bangumi 的本地收藏和观看历史整理成一节。
 
     Bangumi 没有账号，所以这里**没有网络请求**——收藏和观看历史本来就
     只存在本机（``bangumi.json``），备份就是把那份文件收进去。
+
+    ``sections`` 是要导出的节（见 :data:`SECTIONS`）。``None`` 表示全导。
 
     返回的这一节长这样：
 
@@ -667,6 +934,7 @@ def export_bangumi_data(
         }
     """
     errors: list[dict[str, str]] = []
+    wanted = _wanted_in_group(sections, GROUP_BANGUMI)
 
     def report(phase: str, current: int, total: int) -> None:
         if progress is not None:
@@ -682,37 +950,39 @@ def export_bangumi_data(
         state = {}
         errors.append({"section": PHASE_BANGUMI, "message": str(exc)})
 
-    for item in state.get("favorites") or []:
-        if not isinstance(item, dict):
-            continue
-        key = str(item.get("subject_id") or "").strip()
-        if not key:
-            continue
-        favorites.append({
-            "subject_id": key,
-            "name": str(item.get("name") or ""),
-            "name_cn": str(item.get("name_cn") or ""),
-            "cover": str(item.get("cover") or ""),
-            "total_episodes": item.get("total_episodes"),
-            "added": item.get("added"),
-        })
+    if "bangumi.favorites" in wanted:
+        for item in state.get("favorites") or []:
+            if not isinstance(item, dict):
+                continue
+            key = str(item.get("subject_id") or "").strip()
+            if not key:
+                continue
+            favorites.append({
+                "subject_id": key,
+                "name": str(item.get("name") or ""),
+                "name_cn": str(item.get("name_cn") or ""),
+                "cover": str(item.get("cover") or ""),
+                "total_episodes": item.get("total_episodes"),
+                "added": item.get("added"),
+            })
 
-    for item in state.get("history") or []:
-        if not isinstance(item, dict):
-            continue
-        skey = str(item.get("subject_id") or "").strip()
-        ekey = str(item.get("episode_id") or "").strip()
-        if not skey or not ekey:
-            continue
-        history.append({
-            "subject_id": skey,
-            "episode_id": ekey,
-            "ep": item.get("ep") or 0,
-            "name": str(item.get("name") or ""),
-            "name_cn": str(item.get("name_cn") or ""),
-            "cover": str(item.get("cover") or ""),
-            "watched_at": item.get("watched_at"),
-        })
+    if "bangumi.history" in wanted:
+        for item in state.get("history") or []:
+            if not isinstance(item, dict):
+                continue
+            skey = str(item.get("subject_id") or "").strip()
+            ekey = str(item.get("episode_id") or "").strip()
+            if not skey or not ekey:
+                continue
+            history.append({
+                "subject_id": skey,
+                "episode_id": ekey,
+                "ep": item.get("ep") or 0,
+                "name": str(item.get("name") or ""),
+                "name_cn": str(item.get("name_cn") or ""),
+                "cover": str(item.get("cover") or ""),
+                "watched_at": item.get("watched_at"),
+            })
 
     report(PHASE_BANGUMI, 1, 1)
     return {
@@ -727,6 +997,7 @@ def export_pixiv_data(
     *,
     account: dict[str, Any] | None = None,
     history: Any = None,
+    sections: Iterable[str] | None = None,
     progress: Callable[[str, int, int], None] | None = None,
     sleep: Callable[[float], None] = time.sleep,
     bookmark_pages: int = PIXIV_MAX_PAGES,
@@ -741,6 +1012,9 @@ def export_pixiv_data(
 
     读不到就返回空的一节，**不让整次导出失败**：网易云、B站那几半边照样
     能写进文件。
+
+    ``sections`` 是要导出的节（见 :data:`SECTIONS`）。``None`` 表示全导。
+    不选收藏就不会去翻收藏列表，不选关注就不会去拉关注的画师。
 
     返回的这一节长这样：
 
@@ -759,6 +1033,7 @@ def export_pixiv_data(
         }
     """
     errors: list[dict[str, str]] = []
+    wanted = _wanted_in_group(sections, GROUP_PIXIV)
 
     def report(phase: str, current: int, total: int) -> None:
         if progress is not None:
@@ -782,69 +1057,71 @@ def export_pixiv_data(
     hint = 0
     # 公开和私密是两条列表，各翻各的。只翻 ``rest=""`` 拿到的是混合结果，
     # 分不出哪条是私密收藏，恢复时可见性就会丢。
-    for rest in ("show", "hide"):
-        offset = 0
-        for _ in range(max(1, int(bookmark_pages))):
-            try:
-                body = pixiv.bookmarks(
-                    offset=offset, limit=PIXIV_BOOKMARK_PAGE, rest=rest) or {}
-            except Exception as exc:  # noqa: BLE001 - 读不出来也要导出别的
-                errors.append({"section": f"pixiv_bookmarks:{rest}",
-                               "message": str(exc)})
-                break
-            if body.get("error"):
-                errors.append({"section": f"pixiv_bookmarks:{rest}",
-                               "message": str(body["error"])})
-                break
-            try:
-                hint = max(hint, int(body.get("total") or 0))
-            except (TypeError, ValueError):
-                pass
-            works = [work for work in (body.get("works") or [])
-                     if isinstance(work, dict)]
-            for work in works:
-                entry = _pixiv_bookmark_entry(work, rest == "hide")
-                if not entry or entry["id"] in seen:
-                    continue
-                seen.add(entry["id"])
-                if entry["private"]:
-                    private_count += 1
-                else:
-                    public_count += 1
-                bookmarks.append(entry)
-            report(PHASE_PIXIV, len(bookmarks), max(hint, len(bookmarks)))
-            if not works or not body.get("has_more"):
-                break
-            offset += len(works)
-            sleep(PLAYLIST_PAUSE)
+    if "pixiv.bookmarks" in wanted:
+        for rest in ("show", "hide"):
+            offset = 0
+            for _ in range(max(1, int(bookmark_pages))):
+                try:
+                    body = pixiv.bookmarks(
+                        offset=offset, limit=PIXIV_BOOKMARK_PAGE, rest=rest) or {}
+                except Exception as exc:  # noqa: BLE001 - 读不出来也要导出别的
+                    errors.append({"section": f"pixiv_bookmarks:{rest}",
+                                   "message": str(exc)})
+                    break
+                if body.get("error"):
+                    errors.append({"section": f"pixiv_bookmarks:{rest}",
+                                   "message": str(body["error"])})
+                    break
+                try:
+                    hint = max(hint, int(body.get("total") or 0))
+                except (TypeError, ValueError):
+                    pass
+                works = [work for work in (body.get("works") or [])
+                         if isinstance(work, dict)]
+                for work in works:
+                    entry = _pixiv_bookmark_entry(work, rest == "hide")
+                    if not entry or entry["id"] in seen:
+                        continue
+                    seen.add(entry["id"])
+                    if entry["private"]:
+                        private_count += 1
+                    else:
+                        public_count += 1
+                    bookmarks.append(entry)
+                report(PHASE_PIXIV, len(bookmarks), max(hint, len(bookmarks)))
+                if not works or not body.get("has_more"):
+                    break
+                offset += len(works)
+                sleep(PLAYLIST_PAUSE)
 
     following: list[dict[str, Any]] = []
     seen_users: set[str] = set()
-    offset = 0
-    for _ in range(max(1, int(follow_pages))):
-        try:
-            body = pixiv.following(offset=offset, limit=PIXIV_FOLLOW_PAGE) or {}
-        except Exception as exc:  # noqa: BLE001
-            errors.append({"section": "pixiv_following", "message": str(exc)})
-            break
-        if body.get("error"):
-            errors.append({"section": "pixiv_following",
-                           "message": str(body["error"])})
-            break
-        users = [user for user in (body.get("users") or [])
-                 if isinstance(user, dict)]
-        for user in users:
-            entry = _pixiv_following_entry(user)
-            if not entry or entry["id"] in seen_users:
-                continue
-            seen_users.add(entry["id"])
-            following.append(entry)
-        report(PHASE_PIXIV, len(bookmarks) + len(following),
-               len(bookmarks) + len(following))
-        if not users or not body.get("has_more"):
-            break
-        offset += len(users)
-        sleep(PLAYLIST_PAUSE)
+    if "pixiv.following" in wanted:
+        offset = 0
+        for _ in range(max(1, int(follow_pages))):
+            try:
+                body = pixiv.following(offset=offset, limit=PIXIV_FOLLOW_PAGE) or {}
+            except Exception as exc:  # noqa: BLE001
+                errors.append({"section": "pixiv_following", "message": str(exc)})
+                break
+            if body.get("error"):
+                errors.append({"section": "pixiv_following",
+                               "message": str(body["error"])})
+                break
+            users = [user for user in (body.get("users") or [])
+                     if isinstance(user, dict)]
+            for user in users:
+                entry = _pixiv_following_entry(user)
+                if not entry or entry["id"] in seen_users:
+                    continue
+                seen_users.add(entry["id"])
+                following.append(entry)
+            report(PHASE_PIXIV, len(bookmarks) + len(following),
+                   len(bookmarks) + len(following))
+            if not users or not body.get("has_more"):
+                break
+            offset += len(users)
+            sleep(PLAYLIST_PAUSE)
 
     history_entries = _pixiv_history(history)
     report(PHASE_PIXIV, 1, 1)
