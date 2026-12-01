@@ -111,7 +111,7 @@ class BangumiClient:
 
     def __init__(
         self,
-        base_url: str = "https://api.bangumi.lat",
+        base_url: str = "https://api.bgm.lat",
         *,
         session: Any = None,
         min_interval: float = 1.0,

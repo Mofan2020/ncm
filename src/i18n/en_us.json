@@ -74,7 +74,11 @@
     "export_pixiv": "Pixiv {bookmarks} bookmarks, {following} artists",
     "export_pixiv_only": "Saved to {path} (Pixiv: {bookmarks} bookmarks, {following} artists)",
     "exporting": "Exporting…",
+    "group_bangumi": "Bangumi",
+    "group_bilibili": "Bilibili",
     "group_hint": "Export the account profile, cloud favourites, playlists, followed artists and local records, or restore them from a backup file",
+    "group_netease": "NetEase",
+    "group_pixiv": "Pixiv",
     "group_title": "Account data backup",
     "import": "Import",
     "import_bili": "Bilibili: {folders} folders created, {videos} videos added",
@@ -105,6 +109,8 @@
     "plan_failed": "Could not parse the backup file",
     "read_failed": "Could not read the backup file",
     "rename_placeholder": "New playlist name",
+    "sections_hint": "Only ticked sections are exported; the import reads the same list",
+    "sections_title": "What the backup carries",
     "skip_foreign": "{name}: created by somebody else, it cannot be rebuilt under another account",
     "skip_other": "{name}: skipped",
     "skip_special": "{name}: a special playlist, it cannot be rebuilt",
@@ -112,7 +118,34 @@
     "source_cloud": "cloud",
     "source_missing": "missing",
     "tab": "Account data",
-    "write_failed": "Could not write the backup file"
+    "write_failed": "Could not write the backup file",
+    "section": {
+      "bangumi": {
+        "favorites": "Bangumi favourites",
+        "history": "Watch history"
+      },
+      "bilibili": {
+        "account": "Account",
+        "folders": "Favourites"
+      },
+      "netease": {
+        "account": "Account",
+        "albums": "Albums you saved",
+        "artists": "Artists you follow",
+        "djradios": "Podcasts you follow",
+        "favorites": "Liked songs",
+        "local": "Local play history",
+        "mvs": "Saved MVs",
+        "playlists": "Playlists you made",
+        "record": "Play history"
+      },
+      "pixiv": {
+        "account": "Account",
+        "bookmarks": "Illustrations you saved",
+        "following": "People you follow"
+      }
+    },
+    "section_other": "Other"
   },
   "bangumi": {
     "api_host": "API host",
@@ -191,6 +224,7 @@
     "source_batch_download": "Download selected",
     "source_batch_none": "Pick some episodes first",
     "source_batch_result": "{added} queued, {failed} failed, {danmaku} with danmaku",
+    "source_beta_hint": "Rule-based playback is still in progress: the rule repository, search, episodes, downloads and danmaku all work, but some sites do not give up their playback address (it is computed in the page's own scripts, or the site only serves it to its own Referer). When that happens the app says so instead of pretending it can play.",
     "source_danmaku": "Danmaku",
     "source_danmaku_count": "{count} danmaku for this episode",
     "source_danmaku_none": "No danmaku for this episode",
@@ -219,6 +253,7 @@
     "source_skip_ssl": "Ignore certificate errors",
     "source_stream_count": "{count} addresses found, using the first",
     "source_with_danmaku": "Download the danmaku too",
+    "tab_beta": "In progress",
     "tab_favorites": "Favourites",
     "tab_history": "History",
     "tab_search": "Search",
@@ -471,6 +506,10 @@
     "settings_danmaku_color_original": "Keep the colour the sender chose",
     "settings_danmaku_colors": "Only these colours (decimal, comma separated, empty means all)",
     "settings_danmaku_density": "Danmaku per second (0 means no limit)",
+    "settings_danmaku_display_area": "Where the danmaku appear",
+    "settings_danmaku_display_area_bottom": "The bottom of the picture",
+    "settings_danmaku_display_area_full": "The whole picture",
+    "settings_danmaku_display_area_top": "The top of the picture",
     "settings_danmaku_display_block": "No overlap",
     "settings_danmaku_display_mode": "How the danmaku are drawn",
     "settings_danmaku_display_normal": "Normal (they may overlap)",
@@ -1225,7 +1264,9 @@
     "sub_bili": "{uploader} · {plays} plays",
     "sub_netease": "{artist} · {album}",
     "sub_pixiv_bookmarks": "{count} bookmarks",
-    "title": "Combined search"
+    "title": "Combined search",
+    "source_bangumi": "Bangumi",
+    "sub_bangumi_eps": "{count} episodes"
   },
   "settings": {
     "accent_from_background": "Take the accent colour from the image",

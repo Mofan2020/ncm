@@ -282,6 +282,9 @@
                                 aria-selected="false" data-value="bilibili"
                                 data-i18n="search.source_bili"></button>
                         <button class="top-tab is-compact" type="button" role="tab"
+                                aria-selected="false" data-value="bangumi"
+                                data-i18n="search.source_bangumi"></button>
+                        <button class="top-tab is-compact" type="button" role="tab"
                                 aria-selected="false" data-value="pixiv"
                                 data-i18n="search.source_pixiv"></button>
                     </div>
@@ -499,7 +502,10 @@
                     <button class="top-tab is-compact" type="button" role="tab"
                             data-bangumi-tab="history" data-i18n="bangumi.tab_history"></button>
                     <button class="top-tab is-compact" type="button" role="tab"
-                            data-bangumi-tab="source" data-i18n="bangumi.tab_source"></button>
+                            data-bangumi-tab="source">
+                        <span data-i18n="bangumi.tab_source"></span>
+                        <span class="tab-beta" data-i18n="bangumi.tab_beta"></span>
+                    </button>
                 </div>
 
                 <!-- 搜索 -->
@@ -527,6 +533,7 @@
 
                 <!-- 播放源（Kazumi 规则） -->
                 <div id="bangumi-seg-source" hidden>
+                    <p class="page-hint is-beta" data-i18n="bangumi.source_beta_hint"></p>
                     <p class="page-hint" data-i18n="bangumi.source_hint"></p>
 
                     <div class="bgm-source-bar">
@@ -550,8 +557,8 @@
 
                     <div class="inline-form">
                         <div class="search-wrapper">
-                            <input type="text" id="bgm-source-repo" autocomplete="off" spellcheck="false"
-                                   data-i18n-placeholder="bangumi.source_repo_placeholder">
+                            <textarea id="bgm-source-repo" rows="3" spellcheck="false"
+                                      data-i18n-placeholder="bangumi.source_repo_placeholder"></textarea>
                         </div>
                         <button class="btn btn-secondary" id="btn-bgm-source-refresh" type="button"
                                 data-i18n="bangumi.source_refresh"></button>
@@ -1902,6 +1909,14 @@
                 </div>
                 <p class="muted" data-i18n="bili.settings_danmaku_areas_hint"></p>
                 <label class="option">
+                    <span data-i18n="bili.settings_danmaku_display_area"></span>
+                    <select id="bili-danmaku-display-area">
+                        <option value="full" data-i18n="bili.settings_danmaku_display_area_full"></option>
+                        <option value="top" data-i18n="bili.settings_danmaku_display_area_top"></option>
+                        <option value="bottom" data-i18n="bili.settings_danmaku_display_area_bottom"></option>
+                    </select>
+                </label>
+                <label class="option">
                     <span data-i18n="bili.settings_danmaku_display_mode"></span>
                     <select id="bili-danmaku-display-mode">
                         <option value="normal" data-i18n="bili.settings_danmaku_display_normal"></option>
@@ -2120,6 +2135,12 @@
             </div>
 
             <div class="tab-panel" data-panel="account">
+                <div class="group">
+                    <h3 class="group-title" data-i18n="backup.sections_title"></h3>
+                    <p class="muted" data-i18n="backup.sections_hint"></p>
+                    <div id="backup-sections" class="backup-sections"></div>
+                </div>
+
                 <div class="group">
                     <h3 class="group-title" data-i18n="backup.group_title"></h3>
                     <p class="muted" data-i18n="backup.group_hint"></p>

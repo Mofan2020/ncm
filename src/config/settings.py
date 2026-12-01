@@ -151,6 +151,9 @@ class BiliSettings:
     #: How the danmaku are drawn: "normal" (overlap), "block" (they do not
     #: cover each other) or "precise" (exact positions, no collision).
     danmaku_display_mode: str = "normal"
+    #: Which part of the picture the danmaku may use: "full" (all of it),
+    #: "top" (the upper quarter) or "bottom" (the lower quarter).
+    danmaku_display_area: str = "full"
     #: Only keep the danmaku whose font size is in this range.  0 means
     #: no bound on that side.
     danmaku_size_min: int = 0
@@ -201,8 +204,11 @@ class BangumiSettings:
     收藏和观看历史只存在本地，这里不放它们——那部分在
     ``bangumi.json`` 里。
     """
-    #: API 主机。国内用 ``api.bangumi.lat``，境外可以用 ``api.bgm.tv``。
-    api_host: str = "api.bangumi.lat"
+    #: API 主机。国内用 ``api.bgm.lat``，境外可以用 ``api.bgm.tv``。
+    #:
+    #: 不要用 ``api.bangumi.lat``：它会 301 到 ``api.bgm.lat``，而重定向
+    #: 会把 POST 变成 GET，搜索接口就 404 了——番剧搜出来永远是空的。
+    api_host: str = "api.bgm.lat"
     #: 网页主机（条目页、资源区）。国内默认走镜像。
     web_host: str = "bangumi.lat"
     #: 镜像清单，顺序即默认顺序。第一个会拿来当默认。
@@ -690,6 +696,8 @@ class Settings:
         bili.quality = self._clamp_range(bili.quality, 0, 127, 0)
         bili.danmaku_font_size = self._clamp_range(bili.danmaku_font_size, 12, 40, 18)
         bili.danmaku_opacity = self._clamp_float(bili.danmaku_opacity, 0.2, 1.0, 0.9)
+        if bili.danmaku_display_area not in ("full", "top", "bottom"):
+            bili.danmaku_display_area = "full"
         bili.danmaku_color = self._clamp_range(bili.danmaku_color, -1, 0xFFFFFF, -1)
         bili.danmaku_speed = self._clamp_range(bili.danmaku_speed, 4, 20, 8)
         bili.danmaku_size_min = self._clamp_range(bili.danmaku_size_min, 0, 100, 0)
@@ -732,7 +740,11 @@ class Settings:
             setattr(bili, name, [str(item).strip() for item in value if str(item or "").strip()])
 
         bangumi = self._data.bangumi
-        bangumi.api_host = _clean_host(bangumi.api_host) or "api.bangumi.lat"
+        bangumi.api_host = _clean_host(bangumi.api_host) or "api.bgm.lat"
+        # 旧配置里存的是 api.bangumi.lat。那个域名会重定向，重定向把 POST
+        # 变成 GET，搜索就 404 了，换成能用的那个。
+        if bangumi.api_host in ("api.bangumi.lat", "bangumi.lat"):
+            bangumi.api_host = "api.bgm.lat"
         bangumi.web_host = _clean_host(bangumi.web_host) or "bangumi.lat"
         bangumi.request_interval = self._clamp_float(
             bangumi.request_interval, 0.0, 10.0, 1.0)

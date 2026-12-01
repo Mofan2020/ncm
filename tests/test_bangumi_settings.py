@@ -151,7 +151,7 @@ def test_bangumi_settings_survive_a_reload(settings: Settings, tmp_path: Path):
 
 
 def test_defaults_are_sane(settings: Settings):
-    assert settings._data.bangumi.api_host == "api.bangumi.lat"
+    assert settings._data.bangumi.api_host == "api.bgm.lat"
     assert settings._data.bangumi.web_host == "bangumi.lat"
     assert settings._data.bangumi.request_interval == 1.0
     assert settings._data.bangumi.skip_ssl_verify is False
@@ -176,7 +176,7 @@ def test_a_broken_bangumi_section_does_not_break_the_load(
         "bangumi:\n  api_host: 123\n  mirrors: not-a-list\n",
         encoding="utf-8")
     instance = fresh_settings(tmp_path)
-    assert instance._data.bangumi.api_host == "api.bangumi.lat"
+    assert instance._data.bangumi.api_host == "api.bgm.lat"
     assert instance._data.bangumi.mirrors == []
 
 

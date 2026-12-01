@@ -284,7 +284,8 @@ const SAVE_READS = [
     'show-translation-check', 'crossfade-duration', 'lyrics-scroll-idle',
     'exclusive-mode-select', 'sleep-timer-select', 'bili-quality-select',
     'bili-danmaku-check', 'bili-danmaku-size', 'bili-danmaku-opacity',
-    'bili-danmaku-speed', 'bili-danmaku-area-scroll', 'bili-danmaku-area-top',
+    'bili-danmaku-speed', 'bili-danmaku-display-area',
+    'bili-danmaku-area-scroll', 'bili-danmaku-area-top',
     'bili-danmaku-area-bottom', 'bili-danmaku-display-mode', 'bili-danmaku-size-min',
     'bili-danmaku-size-max', 'bili-danmaku-color', 'bili-danmaku-colors',
     'bili-danmaku-blocked-words', 'bili-danmaku-blocked-users', 'bili-danmaku-merge',
@@ -349,6 +350,7 @@ sandbox.state.api.get_settings = async () => {
 };
 vm.runInContext(
     extract('loadSettings') + '\n' + extract('openSettingsModal') +
+    '\n' + extract('loadBackupSections') +
     '\nglobalThis.__openSettingsModal = openSettingsModal;',
     sandbox, { filename: appPath });
 await sandbox.__openSettingsModal();

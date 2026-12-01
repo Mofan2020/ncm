@@ -52,11 +52,22 @@ class BangumiBridge:
         self._downloader: BangumiDownloader | None = None
         self._queue: BangumiDownloadQueue | None = None
         self._settings: Any = None
+        #: webview 模块。播放页要用它跑 JS 才有真地址。
+        self._webview_module: Any = None
 
     # ------------------------------------------------------------- wiring
     def set_settings(self, settings: Any) -> None:
         """Hand the settings over so the client can follow the config."""
         self._settings = settings
+
+    def set_webview(self, webview_module: Any) -> None:
+        """把 webview 模块交过来。
+
+        有些站点的播放地址是页面的 JS 算出来的，纯 Python 拿不到；要在
+        webview 里跑一遍那个页面才有。没有 webview 时播放地址就停在
+        播放页那一层。
+        """
+        self._webview_module = webview_module
 
     def set_bilibili(self, client: Any) -> None:
         """Hand over the Bilibili client.
@@ -505,6 +516,10 @@ class BangumiBridge:
             try:
                 streams = resolve_streams(rule, page_url, fetcher,
                                           patterns=patterns or None)
+                # 地址是播放页时（``.html``），真地址在页面的 JS 里，
+                # 要在 webview 里跑一遍才有。
+                streams = self._follow_player_pages(
+                    streams, rule.referer or rule.base_url or "")
             except FetchError as exc:
                 failed += 1
                 problems.append(f"{episode_title or page_url}: {exc}")
@@ -601,6 +616,20 @@ class BangumiBridge:
         cfg = self._cfg()
         repos = list(getattr(cfg, "rule_repos", []) or []) if cfg is not None else []
         return RuleLibrary(RuleCache(self._rule_cache_root()), self._source_fetcher(override=override), repos)
+
+    def _repo_urls(self) -> list[str]:
+        """配置里的规则仓库，一个一个归一化。"""
+        from src.core.bangumi_rules import KAZUMI_RULES_REPO, normalise_repo_url
+
+        cfg = self._cfg()
+        repos = list(getattr(cfg, "rule_repos", []) or []) if cfg is not None else []
+        repos = repos or [KAZUMI_RULES_REPO]
+        urls: list[str] = []
+        for item in repos:
+            url = normalise_repo_url(str(item or "").strip())
+            if url and url not in urls:
+                urls.append(url)
+        return urls or [KAZUMI_RULES_REPO]
 
     def _active_repo(self, repo: str = "") -> str:
         from src.core.bangumi_rules import KAZUMI_RULES_REPO, normalise_repo_url
@@ -709,28 +738,44 @@ class BangumiBridge:
         """
         from src.core.bangumi_rules import RuleError
 
-        repo_url = self._active_repo(repo)
-        try:
-            library = self._rule_library()
-            if refresh:
-                # 让缓存过期：写一个空索引不划算，直接清掉这个仓库的索引文件
-                try:
-                    path = library.cache._path(repo_url, "index")
-                    path.unlink()
-                except OSError:
-                    pass
-            items, source = library.list_rules(repo_url)
-        except RuleError as exc:
-            return {"success": False, "error_key": "bili.error_network", "detail": str(exc)}
-        except Exception as exc:  # noqa: BLE001
-            return {"success": False, "error_key": "error.network", "detail": str(exc)}
+        repos = self._repo_urls()
+        if repo:
+            repos = [self._active_repo(repo)]
+        library = self._rule_library()
+        items: list[dict[str, Any]] = []
+        sources: list[str] = []
+        errors: list[dict[str, str]] = []
+        for repo_url in repos:
+            try:
+                if refresh:
+                    # 让缓存过期：写一个空索引不划算，直接清掉这个仓库的索引文件
+                    try:
+                        path = library.cache._path(repo_url, "index")
+                        path.unlink()
+                    except OSError:
+                        pass
+                part, source = library.list_rules(repo_url)
+            except RuleError as exc:
+                errors.append({"repo": repo_url, "detail": str(exc)})
+                continue
+            except Exception as exc:  # noqa: BLE001
+                errors.append({"repo": repo_url, "detail": str(exc)})
+                continue
+            for entry in part:
+                entry = dict(entry)
+                # 记住这条规则是哪个仓库来的：查章节和播放地址时要用。
+                entry["repo"] = repo_url
+                items.append(entry)
+            sources.append(source)
 
         return {
             "success": True,
-            "repo": repo_url,
+            "repo": repos[0] if len(repos) == 1 else "",
+            "repos": repos,
             "items": items,
-            "source": source,
+            "source": "、".join(sources),
             "count": len(items),
+            "errors": errors,
         }
 
     def rule_detail(self, name: str, repo: str = "") -> dict[str, Any]:
@@ -805,6 +850,51 @@ class BangumiBridge:
             "count": len(items),
         }
 
+    def _follow_player_pages(self, streams: list[Any], referer: str) -> list[Any]:
+        """把「播放页」换成真正的媒体地址。
+
+        有些站点给的地址是一个 ``.html`` 页面，真地址是页面的 JS 算出来
+        的。静态拿不到，就在 webview 里跑一遍那个页面——webview 有 JS，
+        它自己会跳到媒体文件。
+
+        追不到就保留原来的播放页：那是事实，不是错误。
+        """
+        from src.core.bangumi_source import Stream, is_player_page
+
+        pending = [s for s in streams if is_player_page(getattr(s, "url", ""))]
+        if not pending:
+            return streams
+        if self._webview_module is None:
+            # 没有 webview 就追不了：地址是 JS 算的，纯 Python 拿不到。
+            return streams
+
+        from src.core.bangumi_webview import WebviewProbe
+
+        # 一个探针管所有集：每集开一个窗口太重（批量下载有二三十集）。
+        probe = WebviewProbe(self._webview_module)
+        out: list[Any] = []
+        for stream in streams:
+            url = getattr(stream, "url", "")
+            if not is_player_page(url):
+                out.append(stream)
+                continue
+            try:
+                # 每一页是不同的一集：上一次的地址不算数。
+                probe.reset()
+                found = probe.resolve(url, referer=referer)
+            except Exception as exc:  # noqa: BLE001 - 追不到就留着原地址
+                self.logger.warning("cannot follow the player page %s: %s", url, exc)
+                out.append(stream)
+                continue
+            media = [item for item in found
+                     if not is_player_page(item.get("url", ""))]
+            if not media:
+                out.append(stream)
+                continue
+            for item in media:
+                out.append(Stream(url=item["url"], kind="hls", source="webview"))
+        return out
+
     def rule_streams(self, url: str, rule_name: str = "", repo: str = "") -> dict[str, Any]:
         """从剧集页找播放地址，并给出可以直接给 <video> 用的本地代理地址。
 
@@ -832,6 +922,9 @@ class BangumiBridge:
             return {"success": False, "error_key": "error.network", "detail": str(exc)}
 
         referer = rule.referer or rule.base_url or ""
+        # 静态拿到的地址可能只是播放页：页面里的 JS 跑完才有真地址。
+        # 那种就开一个看不见的 webview 跑一遍，把地址取回来。
+        streams = self._follow_player_pages(streams, referer)
         items = []
         for stream in streams:
             item = stream.to_dict()

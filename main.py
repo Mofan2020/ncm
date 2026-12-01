@@ -189,7 +189,7 @@ def _frame_dump(report_path: str, bvid: str) -> int:
     from src.gui.bridge import GuiBridge
 
     bridge = GuiBridge()
-    bridge._webview_module = webview
+    bridge.set_webview_module(webview)
     media = bridge.media
     try:
         media.start()
@@ -655,7 +655,7 @@ def main(argv: list[str] | None = None) -> int:
 
     bridge = GuiBridge()
     # Inject webview module for desktop lyrics window creation
-    bridge._webview_module = webview
+    bridge.set_webview_module(webview)
     screen = _primary_screen()
     width, height, x, y = _initial_geometry(
         settings.ui.window_width or DEFAULT_SIZE[0],

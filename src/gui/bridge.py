@@ -371,6 +371,7 @@ class GuiBridge:
                 "danmaku_speed": self.settings.bili.danmaku_speed,
                 "danmaku_areas": list(self.settings.bili.danmaku_areas),
                 "danmaku_display_mode": self.settings.bili.danmaku_display_mode,
+                "danmaku_display_area": self.settings.bili.danmaku_display_area,
                 "danmaku_size_min": self.settings.bili.danmaku_size_min,
                 "danmaku_size_max": self.settings.bili.danmaku_size_max,
                 "danmaku_colors": list(self.settings.bili.danmaku_colors),
@@ -409,7 +410,7 @@ class GuiBridge:
                     "danmaku_opacity",
                     # 弹幕个性化。不在这张表里的话，设置里改了也不生效。
                     "danmaku_color", "danmaku_speed", "danmaku_areas",
-                    "danmaku_display_mode", "danmaku_size_min",
+                    "danmaku_display_mode", "danmaku_display_area", "danmaku_size_min",
                     "danmaku_size_max", "danmaku_colors",
                     "danmaku_blocked_words", "danmaku_blocked_users",
                     "danmaku_merge_mode", "danmaku_density",
@@ -646,7 +647,23 @@ class GuiBridge:
             return False
 
     # ------------------------------------------------------------ account backup
-    def export_account_backup(self) -> dict[str, Any]:
+    def get_backup_sections(self) -> dict[str, Any]:
+        """备份能分成哪几节，给界面上的勾选器用。"""
+        sections = []
+        for section in backup_core.SECTIONS:
+            sections.append({
+                "key": section.key,
+                "group": section.group,
+                "label_key": section.label_key,
+                "informational": bool(section.informational),
+            })
+        return {
+            "success": True,
+            "sections": sections,
+            "policies": list(backup_core.CONFLICT_POLICIES),
+        }
+
+    def export_account_backup(self, sections: list | None = None) -> dict[str, Any]:
         """把账号数据导出成一个 ``.ncmbk`` 文件。
 
         先弹原生保存对话框让用户选位置，再去云端把数据拉下来写进去。云端
@@ -672,6 +689,7 @@ class GuiBridge:
             try:
                 payload = backup_core.export_account_data(
                     self.api,
+                    sections=sections,
                     uid=user.user_id,
                     account=self._backup_account_payload(user),
                     cloud_profile=self._backup_cloud_profile,
@@ -706,6 +724,7 @@ class GuiBridge:
             try:
                 payload["bilibili"] = backup_core.export_bilibili_data(
                     self.bilibili.client,
+                    sections=sections,
                     progress=self._on_backup_progress,
                 )
             except Exception as exc:
@@ -717,6 +736,7 @@ class GuiBridge:
         try:
             payload["bangumi"] = backup_core.export_bangumi_data(
                 self.bangumi.store,
+                sections=sections,
                 progress=self._on_backup_progress,
             )
         except Exception as exc:
@@ -729,6 +749,7 @@ class GuiBridge:
                 payload["pixiv"] = backup_core.export_pixiv_data(
                     self.pixiv.client,
                     account=pixiv_info,
+                    sections=sections,
                     progress=self._on_backup_progress,
                 )
             except Exception as exc:
@@ -736,6 +757,9 @@ class GuiBridge:
                 payload.setdefault("errors", []).append(
                     {"section": "pixiv", "message": str(exc)})
         try:
+            payload = backup_core.keep_sections(payload, sections)
+            # 文件里记一份节清单：读回来的时候知道这份备份带了什么。
+            payload["sections"] = backup_core.sections_in_payload(payload)
             backup_core.write_backup_file(path, payload)
         except OSError as exc:
             self.logger.warning("cannot write the backup file: %s", exc)
@@ -800,7 +824,8 @@ class GuiBridge:
         """Pixiv 登录了吗。"""
         return bool(self._pixiv_account_info().get("logged_in"))
 
-    def import_account_backup(self, file_path: str) -> dict[str, Any]:
+    def import_account_backup(self, file_path: str,
+                              sections: list | None = None) -> dict[str, Any]:
         """读一个 ``.ncmbk`` 文件，算出导入要做的事。
 
         这一步**不写任何东西**：先把冲突清单交给用户确认，拿到决定之后才
@@ -835,6 +860,7 @@ class GuiBridge:
         except (OSError, backup_core.BackupError) as exc:
             return {"success": False, "error_key": "backup.read_failed",
                     "message": str(exc)}
+        payload = backup_core.keep_sections(payload, sections)
         try:
             plan = backup_core.plan_import(
                 self.api, payload, uid=user.user_id if netease_signed_in else "",
@@ -2496,6 +2522,15 @@ class GuiBridge:
     def get_bangumi_rule_chapters(self, url: str, rule_name: str = "",
                                   repo: str = "") -> dict[str, Any]:
         return self.bangumi.rule_chapters(url, rule_name=rule_name, repo=repo)
+
+    def set_webview_module(self, webview_module: Any) -> None:
+        """把 pywebview 的模块交过来。
+
+        番剧的播放页要用 webview 跑 JS 才有真地址（见
+        :class:`~src.core.bangumi_webview.WebviewProbe`）。
+        """
+        self._webview_module = webview_module
+        self.bangumi.set_webview(webview_module)
 
     def get_bangumi_rule_streams(self, url: str, rule_name: str = "",
                                  repo: str = "") -> dict[str, Any]:

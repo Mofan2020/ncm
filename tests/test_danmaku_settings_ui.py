@@ -27,6 +27,7 @@ CONTROLS = [
     ("bili-danmaku-area-top", "danmaku_areas", "settings_danmaku_area_top"),
     ("bili-danmaku-area-bottom", "danmaku_areas", "settings_danmaku_area_bottom"),
     ("bili-danmaku-display-mode", "danmaku_display_mode", "settings_danmaku_display_mode"),
+    ("bili-danmaku-display-area", "danmaku_display_area", "settings_danmaku_display_area"),
     ("bili-danmaku-size-min", "danmaku_size_min", "settings_danmaku_size_min"),
     ("bili-danmaku-size-max", "danmaku_size_max", "settings_danmaku_size_max"),
     ("bili-danmaku-color", "danmaku_color", "settings_danmaku_color"),

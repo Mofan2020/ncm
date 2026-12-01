@@ -852,6 +852,7 @@ function fillSettingsForm() {
     setChecked('bili-danmaku-area-top', danmakuAreas.indexOf('top') >= 0);
     setChecked('bili-danmaku-area-bottom', danmakuAreas.indexOf('bottom') >= 0);
     setValue('bili-danmaku-display-mode', bili.danmaku_display_mode || 'normal');
+    setValue('bili-danmaku-display-area', bili.danmaku_display_area || 'full');
     setValue('bili-danmaku-color', String(
         bili.danmaku_color === undefined || bili.danmaku_color === null
             ? -1 : bili.danmaku_color));
@@ -1151,6 +1152,7 @@ async function saveSettings() {
                 ['bili-danmaku-area-bottom', 'bottom']
             ].filter((pair) => (document.getElementById(pair[0]) || {}).checked).map((pair) => pair[1]),
             danmaku_display_mode: document.getElementById('bili-danmaku-display-mode').value,
+            danmaku_display_area: document.getElementById('bili-danmaku-display-area').value,
             danmaku_color: parseInt(document.getElementById('bili-danmaku-color').value, 10),
             danmaku_size_min: parseInt(document.getElementById('bili-danmaku-size-min').value, 10) || 0,
             danmaku_size_max: parseInt(document.getElementById('bili-danmaku-size-max').value, 10) || 0,
@@ -1591,7 +1593,7 @@ async function exportAccountBackup() {
     setBackupStatus(t('backup.exporting'));
     setBackupProgress(0, 1);
     try {
-        const result = await state.api.export_account_backup();
+        const result = await state.api.export_account_backup(backupSections());
         if (!result) return;
         if (result.cancelled) {
             setBackupStatus('');
@@ -1698,7 +1700,7 @@ async function importAccountBackup() {
             return;
         }
         setBackupStatus(t('backup.importing'));
-        const plan = await state.api.import_account_backup(chosen.path);
+        const plan = await state.api.import_account_backup(chosen.path, backupSections());
         if (!plan) return;
         if (!plan.success) {
             showError(plan, 'backup.import_failed');
@@ -8178,6 +8180,8 @@ function bindStaticEvents() {
             el.classList.toggle('is-active', el === tab));
         document.querySelectorAll('#settings-modal .tab-panel').forEach((el) =>
             el.classList.toggle('is-active', el.dataset.panel === tab.dataset.tab));
+        // 备份面板的勾选器在这一页上，切到这一页才去问后端要节的清单。
+        if (tab.dataset.tab === 'account') loadBackupSections();
     });
 
     document.querySelectorAll('[data-close]').forEach((el) => {
@@ -8451,9 +8455,12 @@ const BILI_CHIP_KEYS = {
 };
 
 /** The combined search: what is loaded, and what the filters say. */
+//: 聚合搜索能看的平台。「全部」是它们加起来。
+const COMBINED_SOURCES = ['netease', 'bilibili', 'bangumi', 'pixiv'];
+
 const combined = {
     keyword: '',
-    source: 'all',
+    sources: COMBINED_SOURCES.slice(),
     category: 'all',
     sort: 'relevance',
     duration: 'all',
@@ -8469,10 +8476,13 @@ const combined = {
     // Pixiv 只有第一页：它的搜索是「按相关度给你一屏」，翻页对聚合列表
     // 没意义，翻到底再往回捞图反而更难找。
     pixivDone: false,
+    // 番剧也是一页：搜索接口一次给的就是全部。
+    bangumiDone: false,
     neteaseError: '',
     biliError: '',
     pgcError: '',
     pixivError: '',
+    bangumiError: '',
     loading: false,
     requestId: 0
 };
@@ -8840,7 +8850,7 @@ function combinedFilters() {
     const sort = document.getElementById('aggr-sort');
     const duration = document.getElementById('aggr-duration');
     return {
-        source: combinedSourceValue(),
+        sources: combinedSources(),
         category: category ? category.value : 'all',
         sort: sort ? sort.value : 'relevance',
         duration: duration ? duration.value : 'all',
@@ -8848,16 +8858,31 @@ function combinedFilters() {
     };
 }
 
-/** The source is a segmented control, so its value is the checked button. */
-function combinedSourceValue() {
-    const active = document.querySelector('#aggr-source .top-tab.is-active');
-    return active ? active.dataset.value : 'all';
+/** The platforms the search looks at: the ticked ones, all of them if none is. */
+function combinedSources() {
+    const picked = [];
+    document.querySelectorAll('#aggr-source .top-tab').forEach((tab) => {
+        const value = tab.dataset.value;
+        if (value === 'all') return;
+        if (tab.classList.contains('is-active')) picked.push(value);
+    });
+    return picked.length ? picked : COMBINED_SOURCES.slice();
 }
 
-/** Put the source segmented control on one of its three values. */
-function setCombinedSource(value) {
+/**
+ * Put the platform control on a set of platforms.
+ *
+ * Several platforms can be on at once; an empty set means all of them, so
+ * un-ticking the last one does not end up searching nothing.
+ */
+function setCombinedSources(values) {
+    const list = (Array.isArray(values) ? values : [values]).filter(Boolean);
+    const picked = list.length ? list : COMBINED_SOURCES.slice();
     document.querySelectorAll('#aggr-source .top-tab').forEach((tab) => {
-        const on = tab.dataset.value === value;
+        const value = tab.dataset.value;
+        const on = value === 'all'
+            ? picked.length === COMBINED_SOURCES.length
+            : picked.indexOf(value) >= 0;
         tab.classList.toggle('is-active', on);
         tab.setAttribute('aria-selected', on ? 'true' : 'false');
     });
@@ -8865,7 +8890,7 @@ function setCombinedSource(value) {
 
 function setFilterValue(id, value) {
     if (id === 'aggr-source') {
-        setCombinedSource(value);
+        setCombinedSources(value === 'all' ? COMBINED_SOURCES : [value]);
         return;
     }
     const el = document.getElementById(id);
@@ -8873,8 +8898,13 @@ function setFilterValue(id, value) {
 }
 
 function combinedSourceLabel() {
-    if (combined.source === 'netease') return t('search.source_netease');
-    if (combined.source === 'bilibili') return t('search.source_bili');
+    const sources = combined.sources || COMBINED_SOURCES;
+    if (sources.length === 1) {
+        if (sources[0] === 'netease') return t('search.source_netease');
+        if (sources[0] === 'bilibili') return t('search.source_bili');
+        if (sources[0] === 'bangumi') return t('search.source_bangumi');
+        if (sources[0] === 'pixiv') return t('search.source_pixiv');
+    }
     return t('search.source_all');
 }
 
@@ -9031,7 +9061,7 @@ function biliOrderFor(sort) {
  */
 function applyCombinedFilters(needsRefetch) {
     const filters = combinedFilters();
-    combined.source = filters.source;
+    combined.sources = filters.sources;
     combined.category = filters.category;
     combined.sort = filters.sort;
     combined.duration = filters.duration;
@@ -9079,7 +9109,8 @@ function combinedRowElement(row) {
     nameLine.appendChild(name);
     const badge = document.createElement('span');
     const badgeClass = row.source === 'bilibili' ? 'is-bili'
-        : (row.source === 'pixiv' ? 'is-pixiv' : 'is-netease');
+        : (row.source === 'pixiv' ? 'is-pixiv'
+            : (row.source === 'bangumi' ? 'is-bangumi' : 'is-netease'));
     badge.className = 'source-badge ' + badgeClass;
     if (row.kind === 'pgc') {
         badge.textContent = t('search.pgc_badge');
@@ -9087,6 +9118,8 @@ function combinedRowElement(row) {
         badge.textContent = t('search.source_bili');
     } else if (row.source === 'pixiv') {
         badge.textContent = t('search.source_pixiv');
+    } else if (row.source === 'bangumi') {
+        badge.textContent = t('search.source_bangumi');
     } else {
         badge.textContent = t('search.source_netease');
     }
@@ -9099,6 +9132,11 @@ function combinedRowElement(row) {
         const parts = [row.pgc.typeName, row.pgc.indexShow];
         if (row.pgc.score > 0) parts.push(t('search.pgc_score', { score: row.pgc.score.toFixed(1) }));
         if (row.pgc.styles.length) parts.push(row.pgc.styles.slice(0, 3).join(' / '));
+        sub.textContent = parts.filter(Boolean).join(' · ');
+    } else if (row.source === 'bangumi') {
+        // 番剧的副标题是放送日期、平台和集数。
+        const parts = [row.artists, row.album];
+        if (row.plays) parts.push(t('search.sub_bangumi_eps', { count: row.plays }));
         sub.textContent = parts.filter(Boolean).join(' · ');
     } else if (row.source === 'pixiv') {
         // 插画的「副标题」是画师和收藏数，跟歌曲的歌手/专辑、视频的 UP 主
@@ -9198,6 +9236,10 @@ async function openUserPlaylists(user) {
 }
 
 function openCombinedRow(row) {
+    if (row && row.source === 'bangumi') {
+        openBangumiSubject(String(row.id || ''), row.name || '');
+        return;
+    }
     if (row.source === 'pixiv') {
         // 搜到的是图，播放器没意义：直接开详情，能收藏能下载。
         openPixivWork(row.id);
@@ -9592,6 +9634,49 @@ function renderCombinedRows() {
     }
 }
 
+/** The sections the user ticked in the backup panel. */
+function backupSections() {
+    const picked = [];
+    document.querySelectorAll('#backup-sections input[type="checkbox"]').forEach((box) => {
+        if (box.checked) picked.push(box.dataset.section);
+    });
+    return picked;
+}
+
+/** Draw the section picker of the backup panel. */
+async function loadBackupSections() {
+    const box = document.getElementById('backup-sections');
+    if (!box || !bridgeHas('get_backup_sections')) return;
+    try {
+        const result = await state.api.get_backup_sections();
+        if (!result || !result.success) return;
+        box.innerHTML = '';
+        let group = '';
+        (result.sections || []).forEach((section) => {
+            if (section.group !== group) {
+                group = section.group;
+                const head = document.createElement('p');
+                head.className = 'muted backup-section-group';
+                head.textContent = t('backup.group_' + group);
+                box.appendChild(head);
+            }
+            const label = document.createElement('label');
+            label.className = 'option checkbox';
+            const input = document.createElement('input');
+            input.type = 'checkbox';
+            input.checked = true;
+            input.dataset.section = section.key;
+            const text = document.createElement('span');
+            text.textContent = t(section.label_key || 'backup.section_other');
+            label.appendChild(input);
+            label.appendChild(text);
+            box.appendChild(label);
+        });
+    } catch (err) {
+        /* the picker stays empty; the export then falls back to everything */
+    }
+}
+
 /** Ask one source for the next page. */
 async function loadCombinedNetease(requestId) {
     if (combined.neteaseDone) return;
@@ -9639,6 +9724,61 @@ async function loadCombinedNetease(requestId) {
         if (requestId !== combined.requestId) return;
         combined.neteaseError = t('error.network');
         combined.neteaseDone = true;
+    }
+}
+
+/** Ask the Bangumi source for its subjects. */
+async function loadCombinedBangumi(requestId) {
+    if (combined.bangumiDone) return;
+    try {
+        if (!bridgeHas('search_bangumi')) {
+            combined.bangumiError = t('error.unknown');
+            combined.bangumiDone = true;
+            return;
+        }
+        const result = await state.api.search_bangumi(combined.keyword, 20);
+        if (requestId !== combined.requestId) return;
+        const items = Array.isArray(result) ? result : ((result && result.items) || []);
+        items.forEach((subject) => combined.rows.push(bangumiSubjectRow(subject)));
+        if (!items.length) combined.bangumiDone = true;
+    } catch (err) {
+        if (requestId !== combined.requestId) return;
+        combined.bangumiError = t('error.network');
+        combined.bangumiDone = true;
+    }
+}
+
+/** A Bangumi subject row. */
+function bangumiSubjectRow(subject) {
+    const images = (subject && subject.images) || {};
+    return {
+        source: 'bangumi',
+        kind: 'bangumi',
+        id: String((subject && subject.id) || ''),
+        name: (subject && (subject.name_cn || subject.name)) || '',
+        artists: (subject && subject.date) || '',
+        album: (subject && subject.platform) || '',
+        cover: images.large || images.common || images.medium || images.grid || '',
+        durationMs: 0,
+        // 番剧的「集数」放在这个位置上：界面上它跟播放量是一个位置。
+        plays: Number((subject && subject.eps) || 0),
+        track: subject
+    };
+}
+
+/** Open a Bangumi subject: the Bangumi page, looking for that title. */
+function openBangumiSubject(id, name) {
+    const text = String(name || id || '').trim();
+    if (typeof showView === 'function') showView('bangumi');
+    const input = document.getElementById('bangumi-search-input');
+    if (!input) return;
+    if (text) input.value = text;
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+    const form = input.closest('form');
+    if (form) {
+        const button = form.querySelector('button');
+        if (button) button.click();
     }
 }
 
@@ -9735,12 +9875,16 @@ async function loadCombinedPage() {
     combined.loading = true;
     renderCombinedRows();
     const wanted = [];
-    if (combined.source !== 'bilibili') wanted.push(loadCombinedNetease(requestId));
-    if (combined.source !== 'netease') {
+    const sources = combined.sources || COMBINED_SOURCES;
+    if (sources.indexOf('netease') >= 0) wanted.push(loadCombinedNetease(requestId));
+    if (sources.indexOf('bilibili') >= 0) {
         wanted.push(loadCombinedBili(requestId));
         wanted.push(loadCombinedPgc(requestId));
     }
-    if (combined.source === 'all' || combined.source === 'pixiv') {
+    if (sources.indexOf('bangumi') >= 0) {
+        wanted.push(loadCombinedBangumi(requestId));
+    }
+    if (sources.indexOf('pixiv') >= 0) {
         wanted.push(loadCombinedPixiv(requestId));
     }
     await Promise.all(wanted);
@@ -12996,6 +13140,27 @@ function biliDanmakuMode() {
     return ['normal', 'block', 'precise'].indexOf(mode) >= 0 ? mode : 'normal';
 }
 
+/** The part of the picture the danmaku may use: full, top or bottom. */
+function biliDanmakuArea() {
+    const bili = (state.settings && state.settings.bili) || {};
+    const area = bili.danmaku_display_area;
+    return ['full', 'top', 'bottom'].indexOf(area) >= 0 ? area : 'full';
+}
+
+/**
+ * Cut the danmaku layer down to the part of the picture the user picked.
+ *
+ * The layer covers the picture; the area setting decides how much of it
+ * stays.  Top keeps the upper quarter, bottom the lower one.
+ */
+function applyBiliDanmakuArea() {
+    const layer = document.getElementById('bili-danmaku-layer');
+    if (!layer) return;
+    const area = biliDanmakuArea();
+    layer.style.bottom = area === 'top' ? '75%' : '';
+    layer.style.top = area === 'bottom' ? '75%' : '';
+}
+
 /** The size the danmaku are drawn in. */
 function biliDanmakuSize() {
     const bili = (state.settings && state.settings.bili) || {};
@@ -13019,6 +13184,7 @@ function biliDanmakuColor() {
 function updateBiliDanmakuLive(currentTime) {
     const layer = document.getElementById('bili-danmaku-layer');
     if (!layer) return;
+    applyBiliDanmakuArea();
     const now = Number(currentTime || 0);
     const life = biliDanmakuSpeed();
     const visible = biliVisibleDanmaku();
@@ -13031,8 +13197,11 @@ function updateBiliDanmakuLive(currentTime) {
     }
     while (biliDetail.danmakuCursor < visible.length) {
         const item = visible[biliDetail.danmakuCursor];
+        // 还没到的弹幕停在这里等下一帧。游标先推过去的话，这条就被永远
+        // 跳过了——第一帧过去，整张列表就画不出一条。
+        if (item && Number(item.time || 0) > now) break;
         biliDetail.danmakuCursor += 1;
-        if (!item || Number(item.time || 0) > now) continue;
+        if (!item) continue;
         const el = document.createElement('span');
         el.className = 'bili-danmaku-live';
         const mode = Number(item.mode || 0);
@@ -13892,9 +14061,19 @@ function bindSectionEvents() {
         sourceSeg.addEventListener('click', (event) => {
             const tab = event.target.closest('.top-tab');
             if (!tab) return;
-            setCombinedSource(tab.dataset.value);
-            // The source decides which source is asked, so it needs a new
-            // request; the other filters work on the rows already on screen.
+            const value = tab.dataset.value;
+            if (value === 'all') {
+                setCombinedSources(COMBINED_SOURCES);
+            } else {
+                // 平台可以多选：点一下加一个，再点一下去掉。
+                const current = combinedSources();
+                const next = current.indexOf(value) >= 0
+                    ? current.filter((name) => name !== value)
+                    : current.concat([value]);
+                setCombinedSources(next);
+            }
+            // The platforms decide which sources are asked, so they need a
+            // new request; the other filters work on the rows already on screen.
             applyCombinedFilters(true);
         });
     }
@@ -15819,16 +15998,20 @@ function wireBangumiSource() {
 
     const repo = bgmSrc('bgm-source-repo');
     if (repo) repo.addEventListener('change', () => {
-        const value = String(repo.value || '').trim();
-        if (!value) return;
-        saveBangumiSourceSettings({ rule_repos: [value] });
+        // 一行一个仓库：搜索时每个仓库的规则一起用。
+        const values = String(repo.value || '')
+            .split(/\r?\n/)
+            .map((line) => line.trim())
+            .filter((line, index, all) => line && all.indexOf(line) === index);
+        if (!values.length) return;
+        saveBangumiSourceSettings({ rule_repos: values });
     });
 }
 
 function renderBangumiSourceSettings() {
     const settings = bangumiSource.settings || {};
     const repo = bgmSrc('bgm-source-repo');
-    if (repo) repo.value = (settings.repos && settings.repos[0]) || '';
+    if (repo) repo.value = (settings.repos || []).join('\n');
     const pairs = [
         ['bgm-source-enabled', 'enabled'],
         ['bgm-source-auto-mirror', 'auto_mirror'],

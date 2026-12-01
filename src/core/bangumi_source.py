@@ -20,6 +20,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import re
 import time
@@ -367,6 +368,53 @@ def search(rule: Rule, keyword: str, fetcher: Fetcher) -> list[SearchHit]:
 # --------------------------------------------------------------------- 章节
 
 
+#: 这些路径段是站内功能页（排行榜、搜索、分类……），不是一集。
+#:
+#: 规则的章节选择器常常写成 ``//li/a``，页面导航栏里的 ``<li><a>`` 也会
+#: 被选中。混进剧集列表之后，点开就是一个 404——看着像「站点坏了」。
+#: 这些词就是导航栏上会出现的东西。
+_NAVIGATION_SEGMENTS = (
+    "ranklist", "ranking", "rank", "search", "vodsearch", "sitemap",
+    "category", "type", "label", "tag", "special", "videos", "movie",
+    "anime", "teleplay", "share", "login", "register", "user", "history",
+    "comment", "about", "contact", "help", "api", "static", "template",
+)
+
+#: 这些是详情页那一类（``/show/638133.html``、``/detail/1``），不是一集。
+_DETAIL_PATTERNS = (
+    re.compile(r"/(?:show|voddetail|detail|subject)/[^/]*$", re.I),
+)
+
+
+def _is_detail_page(url: str) -> bool:
+    """这个地址是详情页（整部番），不是其中一集。
+
+    详情页永远要排除，不管规则的选择器写得多准——``/show/638133.html``
+    就是一部番，不是它的第 1 集。
+    """
+    text = str(url or "")
+    if not text:
+        return False
+    path = text.split("?", 1)[0].split("#", 1)[0]
+    return any(pattern.search(path) for pattern in _DETAIL_PATTERNS)
+
+
+def _is_navigation_link(url: str) -> bool:
+    """这个地址是站内的功能页（排行榜、搜索……），不是一集。"""
+    text = str(url or "")
+    if not text:
+        return False
+    path = text.split("?", 1)[0].split("#", 1)[0]
+    segments = [part for part in path.split("/") if part]
+    for segment in segments:
+        # 段名去掉后缀（``ranklist``、``ranklist/``、``ranklist.html``）。
+        name = segment.split(".")[0].lower()
+        if name in _NAVIGATION_SEGMENTS:
+            return True
+    return False
+
+
+
 def chapters(rule: Rule, detail_url: str, fetcher: Fetcher) -> list[Chapter]:
     """拉详情页，取每条线路下的剧集。
 
@@ -391,8 +439,19 @@ def chapters(rule: Rule, detail_url: str, fetcher: Fetcher) -> list[Chapter]:
         href = _href_of(node)
         if not href:
             return
+        # 页面里的导航栏、占位链接也会被 XPath 选中，它们不是剧集。
+        lowered = str(href).strip().lower()
+        if lowered.startswith(("javascript:", "#", "mailto:")):
+            return
         link = rule.absolute(href)
         if not link or link in seen:
+            return
+        # 详情页永远不是一集。
+        if _is_detail_page(link):
+            return
+        # 导航链接（``/ranklist/``、``/search/``）会被规则的宽选择器选中，
+        # 混进剧集列表之后点开就是 404。
+        if _is_navigation_link(link):
             return
         seen.add(link)
         title = ""
@@ -490,6 +549,13 @@ def find_streams(
     except Exception:  # noqa: BLE001 - 正则已经找过了，解析失败不算致命
         doc = None
 
+    # 3) MacCMS 的 player_aaaa
+    for stream in find_mac_player(html, page_url):
+        if stream.url in seen:
+            continue
+        seen.add(stream.url)
+        found.append(stream)
+
     if doc is not None:
         # 按属性找，不按标签找。播放地址常挂在 <div data-src> 这种懒加载
         # 容器上，只扫 video/source 会漏掉一大半站点。
@@ -510,6 +576,181 @@ def find_streams(
     return found
 
 
+#: MacCMS 系站点（苹果 CMS）把播放地址放在页面里的 ``player_aaaa`` 这个
+#: JSON 里。它给的 ``url`` 是编过的，``encrypt`` 说用哪种编法。
+#:
+#: 这里用「找起点 + 括号配平」取那段 JSON，不能用正则：JSON 里有 ``}``，
+#: 用正则匹配到第一个 ``}`` 就断了，地址会被截掉一截（截掉的那截看着
+#: 还像地址，更坏）。
+_MAC_PLAYER_START = re.compile(r"var\s+player_aaaa\s*=\s*")
+
+
+def _json_block(text: str, start: int) -> dict[str, Any]:
+    """从 ``start`` 处的 ``{`` 开始，按括号配平取出一段 JSON。
+
+    不能用正则：JSON 里有 ``}``，正则匹配到第一个就断了。截出来的 JSON
+    看着像对的，解析时才会报「多出一段数据」，报错位置还离出错的地方很远。
+    """
+    if start < 0 or start >= len(text) or text[start] != "{":
+        return {}
+    depth = 0
+    in_string = False
+    escaped = False
+    for position in range(start, len(text)):
+        char = text[position]
+        if in_string:
+            if escaped:
+                escaped = False
+            elif char == "\\":
+                escaped = True
+            elif char == '"':
+                in_string = False
+            continue
+        if char == '"':
+            in_string = True
+        elif char == "{":
+            depth += 1
+        elif char == "}":
+            depth -= 1
+            if depth == 0:
+                try:
+                    data = json.loads(text[start:position + 1])
+                except ValueError:
+                    return {}
+                return data if isinstance(data, dict) else {}
+    return {}
+
+
+
+def _mac_player_json(html: str) -> dict[str, Any]:
+    """从页面里取出 ``player_aaaa`` 那一段 JSON。取不到就返回空字典。"""
+    match = _MAC_PLAYER_START.search(html)
+    if not match:
+        return {}
+    index = match.end()
+    if index >= len(html) or html[index] != "{":
+        return {}
+    return _json_block(html, index)
+
+#: ``playerconfig.js`` 里的线路表：线路编号 -> 解析地址模板。
+_MAC_PLAYER_LIST_START = re.compile(r"MacPlayerConfig\.player_list\s*=\s*")
+
+
+def _mac_decode_url(value: str, encrypt: int) -> str:
+    """把 MacCMS 编过的播放地址解回原样。
+
+    ``encrypt`` 有三种：
+
+    * 0 —— 原样；
+    * 1 —— 反斜杠去掉（``https:\\/\\/...``）；
+    * 2 —— base64 解出来是百分号编码，解开就是地址。
+
+    解不出来就返回空字符串：地址是假的比没有地址更糟。
+    """
+    text = str(value or "").strip()
+    if not text:
+        return ""
+    if encrypt == 2:
+        import base64
+        from urllib.parse import unquote
+
+        padded = text + "=" * (-len(text) % 4)
+        try:
+            raw = base64.b64decode(padded).decode("utf-8", "replace")
+        except Exception:  # noqa: BLE001 - 不是 base64 就是解不了
+            return ""
+        text = unquote(raw)
+    elif encrypt == 1:
+        text = text.replace("\\/", "/")
+    return text.strip()
+
+
+#: 页面里引用 ``playerconfig.js`` 的地方。线路表在那份文件里。
+_MAC_CONFIG_REF_RE = re.compile(
+    r"""<script[^>]+src\s*=\s*["']([^"']*playerconfig\.js[^"']*)["']""", re.I)
+
+
+def _mac_line_template(html: str, line: str) -> str:
+    """MacCMS 某条线路的解析地址模板。取不到就返回空。
+
+    线路表一般在页面里（``MacPlayerConfig.player_list``），有些站点把它
+    放在单独的 ``playerconfig.js`` 里——那个地址写在页面的 ``<script>``
+    标签上，这里能读到。
+    """
+    if not line:
+        return ""
+    lines = {}
+    config = _MAC_PLAYER_LIST_START.search(html)
+    if config:
+        lines = _json_block(html, config.end())
+    if not isinstance(lines, dict) or line not in lines:
+        return ""
+    entry = lines.get(line)
+    if not isinstance(entry, dict):
+        return ""
+    return str(entry.get("parse") or "")
+
+
+
+def find_mac_player(html: str, page_url: str,
+                    *, config_html: str = "") -> list[Stream]:
+    """从 MacCMS 的剧集页里取出播放地址。
+
+    页面里有一个 ``player_aaaa`` 的 JSON：``url`` 是编过的地址，``from``
+    是线路编号，``encrypt`` 说用哪种编法。线路本身在 ``playerconfig.js``
+    的 ``player_list`` 里，键就是线路编号。
+
+    找到的就是地址；找不到就返回空列表，不编地址。
+    """
+    if not html:
+        return []
+    data = _mac_player_json(html)
+    if not data:
+        return []
+
+    raw = str(data.get("url") or "")
+    if not raw:
+        return []
+    try:
+        encrypt = int(data.get("encrypt") or 0)
+    except (TypeError, ValueError):
+        encrypt = 0
+    url = _mac_decode_url(raw, encrypt)
+    if not url:
+        return []
+
+    # 线路编号 -> 解析地址模板（``parse`` 里是一个前缀，地址接在后面）。
+    line = str(data.get("from") or "")
+    template = _mac_line_template(html, line)
+    if not template and config_html:
+        template = _mac_line_template(config_html, line)
+    if template:
+        url = template + url
+
+    absolute = _absolute(url, page_url)
+    if not absolute:
+        return []
+    kind = "hls" if ".m3u8" in absolute.lower() else "file"
+    return [Stream(url=absolute, kind=kind, source="mac-player")]
+
+
+def is_player_page(url: str) -> bool:
+    """这个地址是播放页（还要再走一步），还是已经是媒体文件。
+
+    媒体文件的地址以 m3u8 / mp4 之类结尾。播放页是 ``.html``——它自己
+    里面才有真地址，往往还是 JS 算出来的。分清这两个才知道还要不要再
+    追一层。
+    """
+    text = str(url or "").strip().lower()
+    if not text:
+        return False
+    path = text.split("?", 1)[0].split("#", 1)[0]
+    if any(path.endswith(ext) for ext in
+           (".m3u8", ".mp4", ".flv", ".mkv", ".ts", ".webm", ".m4s")):
+        return False
+    return path.endswith((".html", ".htm", ".php", ".asp", ".aspx")) or "." not in path.rsplit("/", 1)[-1]
+
+
 def resolve_streams(
     rule: Rule,
     episode_url: str,
@@ -517,8 +758,34 @@ def resolve_streams(
     *,
     patterns: list[str] | tuple[str, ...] | None = None,
 ) -> list[Stream]:
-    """从剧集页取出播放地址。取不到就返回空——这是事实，不是错误。"""
+    """从剧集页取出播放地址。取不到就返回空——这是事实，不是错误。
+
+    MacCMS 的线路表有些站点放在单独的 ``playerconfig.js`` 里，页面里没有。
+    那就顺着页面上的引用去拉一次，拉不到就只用页面里有的信息。
+    """
     if not episode_url:
         return []
     html = fetcher.get(episode_url, referer=rule.referer or rule.base_url)
-    return find_streams(html, episode_url, patterns=patterns)
+    streams = find_streams(html, episode_url, patterns=patterns)
+    if streams:
+        return streams
+    config_html = _mac_fetch_config(html, episode_url, fetcher, rule)
+    if not config_html:
+        return []
+    return find_mac_player(html, episode_url, config_html=config_html)
+
+
+def _mac_fetch_config(html: str, page_url: str, fetcher: Fetcher,
+                      rule: Rule) -> str:
+    """把页面引用的 ``playerconfig.js`` 拉下来。拉不到就返回空。"""
+    match = _MAC_CONFIG_REF_RE.search(html)
+    if not match:
+        return ""
+    url = _absolute(match.group(1), page_url)
+    if not url:
+        return ""
+    try:
+        return fetcher.get(url, referer=rule.referer or rule.base_url)
+    except Exception as exc:  # noqa: BLE001 - 拉不到就只用页面里的信息
+        log.debug("cannot fetch the player config: %s", exc)
+        return ""

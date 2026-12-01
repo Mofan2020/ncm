@@ -32,6 +32,8 @@
         danmakuColor: -1,
         /** How long a scrolling danmaku takes to cross the picture. */
         danmakuSpeed: 8,
+        /** The part of the picture the danmaku may use. */
+        danmakuArea: 'full',
         /** "normal", "block" or "precise". */
         danmakuMode: 'normal',
         /** How many fixed danmaku are on the picture, per position. */
@@ -439,6 +441,10 @@
         if (!layer) return;
         layer.style.fontSize = (state.danmakuSize || 18) + 'px';
         layer.style.opacity = String(state.danmakuOpacity ?? 0.9);
+        // The area setting cuts the layer down to the part of the picture
+        // the user picked: the upper quarter, the lower one, or all of it.
+        layer.style.bottom = state.danmakuArea === 'top' ? '75%' : '';
+        layer.style.top = state.danmakuArea === 'bottom' ? '75%' : '';
     }
 
     /** Take every danmaku off the picture. */
@@ -483,9 +489,11 @@
         }
         while (state.danmakuCursor < state.danmaku.length) {
             const item = state.danmaku[state.danmakuCursor];
+            // 还没到的弹幕停在这里等下一帧。游标先推过去的话，这条就被
+            // 永远跳过了——第一帧过去，整张列表就画不出一条。
+            if (item && Number(item.time || 0) > now) break;
             state.danmakuCursor += 1;
             if (!item) continue;
-            if (Number(item.time || 0) > now) continue;
             const node = document.createElement('span');
             node.className = 'bp-danmaku';
             const mode = Number(item.mode || 1);
@@ -1268,6 +1276,8 @@
         const color = Number(bili.danmaku_color);
         state.danmakuColor = Number.isFinite(color) && color >= 0 ? color : -1;
         state.danmakuSpeed = Number(bili.danmaku_speed || 8);
+        state.danmakuArea = ['full', 'top', 'bottom'].indexOf(bili.danmaku_display_area) >= 0
+            ? bili.danmaku_display_area : 'full';
         state.danmakuMode = ['normal', 'block', 'precise'].indexOf(bili.danmaku_display_mode) >= 0
             ? bili.danmaku_display_mode : 'normal';
         state.quality = Number(bili.quality || 0);

@@ -74,7 +74,11 @@
     "export_pixiv": "Pixiv {bookmarks} 个收藏、{following} 位画师",
     "export_pixiv_only": "备份已保存到 {path}（Pixiv {bookmarks} 个收藏、{following} 位画师）",
     "exporting": "正在导出…",
+    "group_bangumi": "番剧",
+    "group_bilibili": "B站",
     "group_hint": "导出账号资料、云端收藏、歌单、关注的歌手、收藏的专辑、订阅的电台和本机记录，或者从备份文件恢复",
+    "group_netease": "网易云",
+    "group_pixiv": "Pixiv",
     "group_title": "账号数据备份",
     "import": "导入",
     "import_bili": "B 站：新建 {folders} 个收藏夹、加入 {videos} 个视频",
@@ -105,6 +109,8 @@
     "plan_failed": "解析备份文件失败",
     "read_failed": "读取备份文件失败",
     "rename_placeholder": "新的歌单名",
+    "sections_hint": "勾上的才会导出，导入时也只按这些节来",
+    "sections_title": "备份要带哪些数据",
     "skip_foreign": "{name}：别人创建的歌单，换账号后无法重建",
     "skip_other": "{name}：跳过",
     "skip_special": "{name}：特殊歌单，无法重建",
@@ -112,7 +118,34 @@
     "source_cloud": "云端",
     "source_missing": "缺失",
     "tab": "账号数据",
-    "write_failed": "写入备份文件失败"
+    "write_failed": "写入备份文件失败",
+    "section": {
+      "bangumi": {
+        "favorites": "番剧收藏",
+        "history": "观看记录"
+      },
+      "bilibili": {
+        "account": "账号信息",
+        "folders": "收藏夹"
+      },
+      "netease": {
+        "account": "账号信息",
+        "albums": "收藏的专辑",
+        "artists": "关注的歌手",
+        "djradios": "订阅的电台",
+        "favorites": "喜欢的歌",
+        "local": "本地播放记录",
+        "mvs": "收藏的 MV",
+        "playlists": "创建的歌单",
+        "record": "听歌排行"
+      },
+      "pixiv": {
+        "account": "账号信息",
+        "bookmarks": "收藏的插画",
+        "following": "关注的人"
+      }
+    },
+    "section_other": "其它"
   },
   "bangumi": {
     "api_host": "API 主机",
@@ -191,6 +224,7 @@
     "source_batch_download": "批量下载",
     "source_batch_none": "先勾几集再下载",
     "source_batch_result": "已加入 {added} 集，失败 {failed} 集，其中 {danmaku} 集带上了弹幕",
+    "source_beta_hint": "规则播放源还在开发中：规则仓库、搜索、选集、下载和弹幕都能用，但有些站点的播放地址拿不到（地址在页面的 JS 里算出来，或者要站点自己的 Referer 才给）。拿不到时会如实提示，不会假装能播。",
     "source_danmaku": "弹幕",
     "source_danmaku_count": "这一集有 {count} 条弹幕",
     "source_danmaku_none": "这一集没有弹幕",
@@ -219,6 +253,7 @@
     "source_skip_ssl": "忽略证书错误",
     "source_stream_count": "共找到 {count} 个地址，用的是第一个",
     "source_with_danmaku": "连弹幕一起下",
+    "tab_beta": "开发中",
     "tab_favorites": "收藏",
     "tab_history": "观看历史",
     "tab_search": "搜索",
@@ -471,6 +506,10 @@
     "settings_danmaku_color_original": "按弹幕原本的颜色",
     "settings_danmaku_colors": "只显示这些颜色的弹幕（十进制，逗号分隔，留空表示全部）",
     "settings_danmaku_density": "每秒最多显示几条（0 表示不限）",
+    "settings_danmaku_display_area": "弹幕显示区域",
+    "settings_danmaku_display_area_bottom": "画面下方",
+    "settings_danmaku_display_area_full": "整个画面",
+    "settings_danmaku_display_area_top": "画面上方",
     "settings_danmaku_display_block": "防挡（不互相遮挡）",
     "settings_danmaku_display_mode": "弹幕显示方式",
     "settings_danmaku_display_normal": "普通（允许重叠）",
@@ -1225,7 +1264,9 @@
     "sub_bili": "{uploader} · {plays} 播放",
     "sub_netease": "{artist} · {album}",
     "sub_pixiv_bookmarks": "{count} 收藏",
-    "title": "聚合搜索"
+    "title": "聚合搜索",
+    "source_bangumi": "番剧",
+    "sub_bangumi_eps": "共 {count} 集"
   },
   "settings": {
     "accent_from_background": "从背景图片取主色调",

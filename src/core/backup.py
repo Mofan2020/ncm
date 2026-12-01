@@ -273,11 +273,18 @@ def _payload_value(payload: dict[str, Any], path: tuple[str, ...]) -> Any:
 
 
 def _present_sections(payload: dict[str, Any]) -> list[str]:
-    """备份文件里实际带着哪几节（看内容，不看清单）。"""
+    """备份文件里实际带着哪几节（看内容，不看清单）。
+
+    空列表不算「带着」：网易云的 MV 一节没数据时是个空列表，那节没带上。
+    """
     present = []
     for section in SECTIONS:
-        if _payload_value(payload, section.path) is not None:
-            present.append(section.key)
+        value = _payload_value(payload, section.path)
+        if value is None:
+            continue
+        if isinstance(value, list | dict) and not value:
+            continue
+        present.append(section.key)
     return present
 
 
@@ -292,6 +299,47 @@ def sections_in_payload(payload: dict[str, Any]) -> list[str]:
         known = {str(item) for item in listed}
         return [key for key in ALL_SECTIONS if key in known]
     return _present_sections(payload)
+
+
+def keep_sections(payload: dict[str, Any],
+                  sections: Iterable[str] | None) -> dict[str, Any]:
+    """只留选中的那几节。
+
+    节的编号（见 :data:`SECTIONS`）记着它在备份内容里的位置：网易云的
+    在顶层，B站、番剧、Pixiv 的在自己的子字典里。没被选中的节整块去掉，
+    文件头那几行（格式、版本、来源）留着——不然读回来认不出。
+
+    ``sections`` 是空的就原样返回。
+    """
+    if sections is None:
+        return dict(payload or {})
+    wanted = normalize_sections(sections)
+    if not wanted:
+        return dict(payload or {})
+    # 每一节记的是一串路径，比如 ("bilibili", "folders")。
+    keep: set[tuple[str, ...]] = set()
+    for section in SECTIONS:
+        if section.key in wanted:
+            keep.add(tuple(section.path))
+
+    meta = ("format", "version", "created_at", "app_version", "sources",
+            "sections", "errors")
+    out: dict[str, Any] = {}
+    for key, value in (payload or {}).items():
+        if key in meta:
+            out[key] = value
+            continue
+        if (key,) in keep:
+            out[key] = value
+            continue
+        # 子字典（bilibili / bangumi / pixiv）：只留被选中的那几块。
+        if not isinstance(value, dict):
+            continue
+        part = {name: item for name, item in value.items()
+                if (key, name) in keep}
+        if part:
+            out[key] = part
+    return out
 
 
 def section_item_count(payload: dict[str, Any], key: str) -> int:
