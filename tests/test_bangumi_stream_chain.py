@@ -16,15 +16,14 @@ from __future__ import annotations
 
 import re
 
-import pytest
-
-from src.core import bangumi_source
 from src.core.bangumi_source import (
-    Stream, _looks_like_address, _mac_line_template, find_mac_player,
-    is_player_page, resolve_streams,
+    _looks_like_address,
+    _mac_line_template,
+    find_mac_player,
+    is_player_page,
+    resolve_streams,
 )
 from src.core.bangumi_webview import _JS_WATCH
-
 
 # --------------------------------------------------------------- the token
 

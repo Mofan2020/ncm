@@ -947,7 +947,9 @@ class BangumiBridge:
         两套都试，谁先给出媒体文件就用谁。
         """
         from src.core.bangumi_source import (
-            Stream, is_player_page, resolve_streams_at,
+            Stream,
+            is_player_page,
+            resolve_streams_at,
         )
 
         current = stream
