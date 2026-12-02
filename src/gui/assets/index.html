@@ -1884,6 +1884,7 @@
                 <label class="option">
                     <span><span data-i18n="bili.settings_danmaku_size"></span> <span id="bili-danmaku-size-value" class="muted"></span></span>
                     <input type="range" id="bili-danmaku-size" min="12" max="40" step="1">
+                <p class="muted" data-i18n="bili.settings_danmaku_font_hint"></p>
                 </label>
                 <label class="option">
                     <span><span data-i18n="bili.settings_danmaku_opacity"></span> <span id="bili-danmaku-opacity-value" class="muted"></span></span>
@@ -1932,12 +1933,23 @@
                 </label>
                 <label class="option">
                     <span data-i18n="bili.settings_danmaku_size_min"></span>
-                    <input type="number" id="bili-danmaku-size-min" min="0" max="200" step="1" placeholder="0">
+                    <select id="bili-danmaku-size-min">
+                        <option value="0" data-i18n="bili.settings_danmaku_size_any"></option>
+                        <option value="12">12</option>
+                        <option value="18">18</option>
+                        <option value="25">25</option>
+                    </select>
                 </label>
                 <label class="option">
                     <span data-i18n="bili.settings_danmaku_size_max"></span>
-                    <input type="number" id="bili-danmaku-size-max" min="0" max="200" step="1" placeholder="0">
+                    <select id="bili-danmaku-size-max">
+                        <option value="0" data-i18n="bili.settings_danmaku_size_any"></option>
+                        <option value="12">12</option>
+                        <option value="18">18</option>
+                        <option value="25">25</option>
+                    </select>
                 </label>
+                <p class="muted" data-i18n="bili.settings_danmaku_size_hint"></p>
                 <label class="option">
                     <span data-i18n="bili.settings_danmaku_colors"></span>
                     <input type="text" id="bili-danmaku-colors" placeholder="16777215, 16711680">

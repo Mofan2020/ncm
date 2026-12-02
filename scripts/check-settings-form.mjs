@@ -141,10 +141,12 @@ const sandbox = {
 vm.createContext(sandbox);
 const code = [
     extract('setValue'),
+  extract('danmakuSizeOption'),
     extract('setChecked'),
     extract('renderBiliDanmakuColors'),
     extract('fillSettingsForm'),
     'globalThis.__fillSettingsForm = fillSettingsForm;',
+    'globalThis.__danmakuSizeOption = danmakuSizeOption;',
 ].join('\n');
 vm.runInContext(code, sandbox, { filename: appPath });
 
@@ -192,6 +194,9 @@ const answer = {
     bili: {
         quality: 0, danmaku_enabled: true, danmaku_font_size: 18,
         danmaku_opacity: 0.9, download_audio: true, merge_audio: false,
+        // A size limit Bilibili never uses.  It used to be typed in by
+        // hand, and it matched no danmaku at all.
+        danmaku_size_min: 0, danmaku_size_max: 14,
         separate_player_window: false, report_playback: false,
         resume_playback: false, download_dir: '', interest_tags: [],
         blocked_tags: [],
@@ -210,6 +215,11 @@ const answer = {
     },
     bangumi: {},
 };
+
+// The size limits have to exist before the form is filled, so the check
+// can look at what the form put in them.
+element('bili-danmaku-size-min', 'select');
+element('bili-danmaku-size-max', 'select');
 
 sandbox.state.settings = answer;
 fill();
@@ -233,6 +243,19 @@ check('the page size shows the value the server sent',
     elements.get('pixiv-page-size').value === '30');
 check('the template shows the value the server sent',
     elements.get('pixiv-template').value === 'https://example.test/{id}');
+
+// ---- the danmaku size limits ----------------------------------------------
+// Bilibili gives its danmaku three original sizes: 12, 18 and 25.  A
+// limit outside them matches nothing, and the form has to fall back to
+// "no limit" instead of showing an empty dropdown -- otherwise the user
+// saves it back and every danmaku stays hidden.
+check('a danmaku size limit Bilibili does not use reads as "no limit"',
+    sandbox.__danmakuSizeOption(14) === '0');
+check('a danmaku size limit Bilibili does use is kept',
+    sandbox.__danmakuSizeOption(25) === '25');
+check('no limit stays no limit', sandbox.__danmakuSizeOption(0) === '0');
+check('the stored size limit Bilibili does not use is shown as "no limit"',
+    elements.get('bili-danmaku-size-max').value === '0');
 
 /* ------------------------------------------------------- the save path */
 

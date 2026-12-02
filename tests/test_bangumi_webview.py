@@ -142,13 +142,20 @@ def test_the_probe_script_has_no_top_level_return():
                 raise AssertionError(f"top level return at {index}: {script[:80]}")
 
 
-def test_the_probe_script_watches_the_three_places():
-    """探针要看播放器、全局变量和页面源码——少一处就漏掉一批站。"""
+def test_the_probe_script_watches_every_place():
+    """探针要看播放器标签、iframe、全局变量和页面源码——少一处就漏掉一批站。
+
+    iframe 不能少：苹果 CMS 的本地播放器（``/static/player/*.js``）把
+    真正的地址写在 iframe 的 src 上，而且是在延时之后才写的。只扫
+    ``video`` 和 ``source`` 的话，这一层整个看不见。
+    """
     from src.core.bangumi_webview import _JS_WATCH
 
-    assert "querySelectorAll('video, source')" in _JS_WATCH
+    assert "querySelectorAll('video, source, iframe')" in _JS_WATCH
     assert "m3u8_url" in _JS_WATCH
     assert "m3u8" in _JS_WATCH
+    # 苹果 CMS 的本地播放器把地址挂在 MacPlayer 上。
+    assert "MacPlayer" in _JS_WATCH
 
 
 def test_the_probe_reports_through_the_js_api():

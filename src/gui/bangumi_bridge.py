@@ -850,7 +850,8 @@ class BangumiBridge:
             "count": len(items),
         }
 
-    def _follow_player_pages(self, streams: list[Any], referer: str) -> list[Any]:
+    def _follow_player_pages(self, streams: list[Any], referer: str,
+                             *, page: str = "") -> list[Any]:
         """把「播放页」换成真正的媒体地址。
 
         有些站点给的地址是一个 ``.html`` 页面，真地址是页面的 JS 算出来
@@ -862,7 +863,9 @@ class BangumiBridge:
         from src.core.bangumi_source import Stream, is_player_page
 
         pending = [s for s in streams if is_player_page(getattr(s, "url", ""))]
-        if not pending:
+        # 静态一条都没有的时候**不能**直接返回：那种站点的地址就写在
+        # 剧集页的 iframe 上，静态解析看不见 iframe，只有探针能看见。
+        if not pending and not page:
             return streams
         if self._webview_module is None:
             # 没有 webview 就追不了：地址是 JS 算的，纯 Python 拿不到。
@@ -873,27 +876,125 @@ class BangumiBridge:
         # 一个探针管所有集：每集开一个窗口太重（批量下载有二三十集）。
         probe = WebviewProbe(self._webview_module)
         out: list[Any] = []
+
+        # 剧集页本身也要探一遍。解析页常常就写在剧集页的 iframe 上，
+        # 静态解析看不见 iframe——只探「静态拿到的地址」的话，剧集页上
+        # 那条真正能走的路就被漏掉了。
+        if page:
+            try:
+                probe.reset()
+                found = probe.resolve(page, referer=referer)
+            except Exception as exc:  # noqa: BLE001 - 探不到就靠静态的
+                self.logger.warning("cannot probe the episode page %s: %s", page, exc)
+                found = []
+            for item in found:
+                # 只追播放器上挂着的地址。扫全文找到的那些多半是页面里
+                # 无关的链接（广告、导航），追它们只会浪费一个窗口。
+                if self._HOW_RANK.get(item.get("how", ""), 9) > 2:
+                    continue
+                # 剧集页上探到的多半还是播放页，接着追。
+                out.append(self._follow_one(
+                    probe,
+                    Stream(url=item["url"], kind="page", source="webview"),
+                    referer,
+                ))
+
         for stream in streams:
-            url = getattr(stream, "url", "")
+            out.append(self._follow_one(probe, stream, referer))
+
+        # 拿到了媒体地址就只留媒体地址。追不动的时候留下的那些播放页
+        # 是噪音：页面里随便一个链接也会被扫出来，跟着追一圈只会更乱。
+        # 一个媒体地址都没有的时候才把它们交出去——那是「确实只追到
+        # 这一层」的事实。
+        media = [item for item in out
+                 if not is_player_page(getattr(item, "url", ""))]
+        return media or out
+
+    #: 播放页最多追几层。一层是「剧集页 -> 播放页」，两层是
+    #: 「剧集页 -> 播放页 -> 解析页」。更多的层数没见着，但留个上限，
+    #: 免得站点自己绕圈把程序拖死。
+    MAX_PLAYER_DEPTH = 4
+
+    #: 候选地址的优先次序。播放器标签上的地址最可信，扫全文找到的
+    #: 最不可信——页面上随便一个插在广告里的 mp4 也会被扫出来。
+    _HOW_RANK = {
+        "location": 0,        # 页面跳到哪儿了
+        "video": 1,          # <video src>
+        "video-data": 1,
+        "iframe": 1,         # 苹果 CMS 的本地播放器把地址写在 iframe 上
+        "player_aaaa": 2,
+        "MacPlayer.PlayUrl": 2,
+        "MacPlayer.Parse": 2,
+    }
+
+    @staticmethod
+    def _kind_of(url: str) -> str:
+        """地址是 HLS 还是普通文件。"""
+        text = str(url or "").split("?", 1)[0].split("#", 1)[0].lower()
+        if text.endswith((".m3u8", ".m4s", ".ts")):
+            return "hls"
+        return "file"
+
+    def _follow_one(self, probe: Any, stream: Any, referer: str) -> Any:
+        """把一个播放页追到媒体地址。追不到就还是原来那个地址。
+
+        一层不够：有的站点先给一个播放页，那一页里又是另一个播放页
+        （解析页），真地址在最后一层。所以这里一层一层追，直到拿到
+        媒体文件，或者追不动了为止。
+
+        每一层都用两套办法：页面自己写着的地址（苹果 CMS 的
+        ``player_aaaa`` 加上线路表）和页面里 JS 算出来的地址（探针）。
+        两套都试，谁先给出媒体文件就用谁。
+        """
+        from src.core.bangumi_source import (
+            Stream, is_player_page, resolve_streams_at,
+        )
+
+        current = stream
+        for _ in range(self.MAX_PLAYER_DEPTH):
+            url = getattr(current, "url", "")
             if not is_player_page(url):
-                out.append(stream)
-                continue
+                break
+
+            candidates: list[dict[str, str]] = []
+
+            # 1) 静态：这一页自己写着地址。
+            try:
+                for item in resolve_streams_at(url, self._source_fetcher(),
+                                               referer=referer):
+                    candidates.append({"url": item.url, "how": "static"})
+            except Exception as exc:  # noqa: BLE001 - 取不到就靠探针
+                self.logger.debug("cannot read the player page %s: %s", url, exc)
+
+            # 2) 探针：页面里的 JS 算出来的地址。
             try:
                 # 每一页是不同的一集：上一次的地址不算数。
                 probe.reset()
                 found = probe.resolve(url, referer=referer)
             except Exception as exc:  # noqa: BLE001 - 追不到就留着原地址
                 self.logger.warning("cannot follow the player page %s: %s", url, exc)
-                out.append(stream)
-                continue
-            media = [item for item in found
+                found = []
+            candidates.extend(found)
+
+            candidates.sort(key=lambda item: self._HOW_RANK.get(item.get("how", ""), 9))
+
+            media = [item for item in candidates
                      if not is_player_page(item.get("url", ""))]
-            if not media:
-                out.append(stream)
-                continue
-            for item in media:
-                out.append(Stream(url=item["url"], kind="hls", source="webview"))
-        return out
+            if media:
+                current = Stream(url=media[0]["url"],
+                                 kind=self._kind_of(media[0]["url"]),
+                                 source="webview")
+                break
+            pages = [item for item in candidates
+                     if is_player_page(item.get("url", ""))]
+            if not pages:
+                break
+            nxt = str(pages[0].get("url") or "")
+            # 页面跳到自己那儿去了：再追就是死循环。
+            if not nxt or nxt == url:
+                break
+            current = Stream(url=nxt, kind="page", source="webview")
+        return current
 
     def rule_streams(self, url: str, rule_name: str = "", repo: str = "") -> dict[str, Any]:
         """从剧集页找播放地址，并给出可以直接给 <video> 用的本地代理地址。
@@ -924,7 +1025,7 @@ class BangumiBridge:
         referer = rule.referer or rule.base_url or ""
         # 静态拿到的地址可能只是播放页：页面里的 JS 跑完才有真地址。
         # 那种就开一个看不见的 webview 跑一遍，把地址取回来。
-        streams = self._follow_player_pages(streams, referer)
+        streams = self._follow_player_pages(streams, referer, page=url)
         items = []
         for stream in streams:
             item = stream.to_dict()

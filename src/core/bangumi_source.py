@@ -79,7 +79,7 @@ class Chapter:
 @dataclass
 class Stream:
     url: str
-    kind: str          # "hls" | "file"
+    kind: str          # "hls" | "file" | "page"（还没到媒体文件的那一层）
     source: str        # 是从哪儿找到的，排查时要看
 
     def to_dict(self) -> dict[str, str]:
@@ -501,6 +501,7 @@ def find_streams(
     page_url: str,
     *,
     patterns: list[str] | tuple[str, ...] | None = None,
+    config_html: str = "",
 ) -> list[Stream]:
     """在页面源码里找播放地址。
 
@@ -550,7 +551,7 @@ def find_streams(
         doc = None
 
     # 3) MacCMS 的 player_aaaa
-    for stream in find_mac_player(html, page_url):
+    for stream in find_mac_player(html, page_url, config_html=config_html):
         if stream.url in seen:
             continue
         seen.add(stream.url)
@@ -670,6 +671,20 @@ _MAC_CONFIG_REF_RE = re.compile(
     r"""<script[^>]+src\s*=\s*["']([^"']*playerconfig\.js[^"']*)["']""", re.I)
 
 
+def _looks_like_address(value: str) -> bool:
+    """这个值本身就是个地址吗？
+
+    令牌长这样：``Doki-4915745f5fd…``——没有协议、没有斜杠、没有点。
+    真正的地址至少有一个斜杠（协议后面的 ``//`` 或者路径里的 ``/``）。
+    """
+    text = str(value or "").strip()
+    if not text:
+        return False
+    if text.startswith(("http://", "https://", "//")):
+        return True
+    return "/" in text.split("?", 1)[0]
+
+
 def _mac_line_template(html: str, line: str) -> str:
     """MacCMS 某条线路的解析地址模板。取不到就返回空。
 
@@ -726,6 +741,12 @@ def find_mac_player(html: str, page_url: str,
         template = _mac_line_template(config_html, line)
     if template:
         url = template + url
+    elif not _looks_like_address(raw):
+        # ``player_aaaa.url`` 有时不是地址，是一个不透明的令牌
+        # （``Doki-4915745f…``）。令牌必须过线路表才能变成地址，线路表
+        # 没有就真的拿不到——把令牌当地址交出去，只会让播放器去请求一个
+        # 必然 404 的地址，比说「拿不到」更坏。
+        return []
 
     absolute = _absolute(url, page_url)
     if not absolute:
@@ -751,6 +772,31 @@ def is_player_page(url: str) -> bool:
     return path.endswith((".html", ".htm", ".php", ".asp", ".aspx")) or "." not in path.rsplit("/", 1)[-1]
 
 
+def resolve_streams_at(
+    url: str,
+    fetcher: Fetcher,
+    *,
+    referer: str = "",
+    patterns: list[str] | tuple[str, ...] | None = None,
+) -> list[Stream]:
+    """在任何一个播放页上取地址。
+
+    不管这个地址是从规则搜出来的，还是从上一个播放页跳过来的，都用
+    同一套办法：页面上的 ``player_aaaa`` 加上线路表 ``playerconfig.js``。
+    追播放页的时候每一层都要用这个——跳过去的那一页多半也是苹果 CMS
+    系，地址同样要过线路表才成地址。
+    """
+    if not url:
+        return []
+    try:
+        html = fetcher.get(url, referer=referer)
+    except Exception as exc:  # noqa: BLE001 - 取不到就是取不到
+        log.debug("cannot read the player page %s: %s", url, exc)
+        return []
+    config_html = _mac_fetch_config(html, url, fetcher, referer)
+    return find_streams(html, url, patterns=patterns, config_html=config_html)
+
+
 def resolve_streams(
     rule: Rule,
     episode_url: str,
@@ -766,17 +812,18 @@ def resolve_streams(
     if not episode_url:
         return []
     html = fetcher.get(episode_url, referer=rule.referer or rule.base_url)
-    streams = find_streams(html, episode_url, patterns=patterns)
-    if streams:
-        return streams
-    config_html = _mac_fetch_config(html, episode_url, fetcher, rule)
-    if not config_html:
-        return []
-    return find_mac_player(html, episode_url, config_html=config_html)
+    # 线路表要先拿。页面上的 ``player_aaaa.url`` 有时只是个令牌，
+    # 令牌要靠线路表里的模板才能变成地址。先看页面、看到「有东西」就
+    # 返回的话，这个令牌会被当成地址交出去，播放器去请求一个必然 404
+    # 的地址，而真正的地址从来没被找过。
+    config_html = _mac_fetch_config(html, episode_url, fetcher,
+                                    rule.referer or rule.base_url)
+    return find_streams(html, episode_url, patterns=patterns,
+                        config_html=config_html)
 
 
 def _mac_fetch_config(html: str, page_url: str, fetcher: Fetcher,
-                      rule: Rule) -> str:
+                      referer: str = "") -> str:
     """把页面引用的 ``playerconfig.js`` 拉下来。拉不到就返回空。"""
     match = _MAC_CONFIG_REF_RE.search(html)
     if not match:
@@ -785,7 +832,7 @@ def _mac_fetch_config(html: str, page_url: str, fetcher: Fetcher,
     if not url:
         return ""
     try:
-        return fetcher.get(url, referer=rule.referer or rule.base_url)
+        return fetcher.get(url, referer=referer)
     except Exception as exc:  # noqa: BLE001 - 拉不到就只用页面里的信息
         log.debug("cannot fetch the player config: %s", exc)
         return ""

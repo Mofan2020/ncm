@@ -5,7 +5,7 @@
 （jsjiami）。这里开一个看不见的 webview 窗口加载那个页面，在里面注入
 一小段脚本，拦下播放器真正要用的地址。
 
-这是「webview hook」那条路的纯 Python 版本：��需要读懂混淆过的 JS，
+这是「webview hook」那条路的纯 Python 版本：不需要读懂混淆过的 JS，
 只需要在它算出地址的那一刻把它记下来。
 
 拿不到就如实说拿不到：返回空列表，不编地址。
@@ -25,13 +25,32 @@ _JS_WATCH = r"""
 (function () {
     if (window.__bgmWatched) return;
     window.__bgmWatched = true;
+    // 记下这一页的地址：后面它变了，就是页面跳走了，跳去的地方就是
+    // 要播的地址。有些站点把真地址藏在 ``href.js`` 这种混淆过的跳转里，
+    // 页面上根本看不到，只有「跳到哪了」能看出来。
+    try { window.__bgmHref = window.location.href; } catch (e) {}
     var seen = {};
+    // 页面里的地址可能是相对的（「/media/x.m3u8」）。播放器要的是一个
+    // 能直接用的地址，所以在这里按这一页的地址补全。
+    function absolute(url) {
+        try {
+            if (/^https?:\/\//i.test(url)) return url;
+            if (/^\/\//.test(url)) return window.location.protocol + url;
+            return new URL(url, window.location.href).href;
+        } catch (e) {
+            return url;
+        }
+    }
     function report(url, how) {
         if (!url) return;
-        var text = String(url);
+        var text = absolute(String(url));
         if (text.indexOf('javascript:') === 0) return;
         if (text.indexOf('data:') === 0) return;
         if (text.indexOf('blob:') === 0) return;
+        // 只报真地址。有些站点给的 ``player_aaaa.url`` 是一个不透明的
+        // 令牌（``1071_0bc33…``），不是地址，报出去只会让人去请求一个
+        // 必然 404 的东西。
+        if (!/^https?:\/\//i.test(text) && text.indexOf('//') !== 0) return;
         if (seen[text]) return;
         seen[text] = true;
         // 通知外层：地址找到了。
@@ -45,7 +64,10 @@ _JS_WATCH = r"""
     function scan() {
         try {
             // 1) 播放器挂上去的地址。
-            var nodes = document.querySelectorAll('video, source');
+            //    iframe 也在里面：苹果 CMS 的本地播放器（``/static/player/*.js``）
+            //    把真正的地址写在 iframe 的 src 上，而且是在延时之后才写
+            //    的——只扫 video 和 source 的话，这一层整个看不到。
+            var nodes = document.querySelectorAll('video, source, iframe');
             for (var i = 0; i < nodes.length; i += 1) {
                 report(nodes[i].getAttribute('src'), 'video');
                 report(nodes[i].getAttribute('data-src'), 'video-data');
@@ -74,6 +96,18 @@ _JS_WATCH = r"""
                     report(data.url, 'player_aaaa');
                 }
             } catch (e) { /* 没有就算了 */ }
+            // 5) 苹果 CMS 的本地播放器：地址在 MacPlayer 上。
+            try {
+                var player = window.MacPlayer;
+                if (player) {
+                    if (typeof player.PlayUrl === 'string') {
+                        report(player.PlayUrl, 'MacPlayer.PlayUrl');
+                    }
+                    if (typeof player.Parse === 'string') {
+                        report(player.Parse, 'MacPlayer.Parse');
+                    }
+                }
+            } catch (e) { /* 没有就算了 */ }
         } catch (e) { /* 页面还在改结构，下一轮再看 */ }
     }
     scan();
@@ -89,6 +123,24 @@ _JS_WATCH = r"""
 #: 末尾不写 ``return``；要返回值就用下面这个表达式。
 _JS_CHECK = "(function () { return window.__bgmWatched ? 'watching' : 'not-started'; })()"
 
+#: 读这一页当前的地址。页面跳走之后这里会变。
+_JS_LOCATION = "(function () { return window.location ? window.location.href : ''; })()"
+
+#: 媒体文件的后缀。地址以这些结尾就是能播的文件，不用再追了。
+_MEDIA_SUFFIXES = (".m3u8", ".mp4", ".flv", ".mkv", ".ts", ".webm", ".m4s", ".mp3", ".m4a")
+
+
+def _is_media_url(url: str) -> bool:
+    """这个地址是媒体文件吗？
+
+    播放页（``.html``、没有扩展名的解析页）后面还有一层，媒体文件不用。
+    """
+    text = str(url or "").strip().lower()
+    if not text:
+        return False
+    path = text.split("?", 1)[0].split("#", 1)[0]
+    return path.endswith(_MEDIA_SUFFIXES)
+
 
 class WebviewProbe:
     """在 webview 里找播放地址。
@@ -103,7 +155,7 @@ class WebviewProbe:
     拿不到就如实说拿不到：返回空列表，不编地址。
     """
 
-    #: 探针页面自己知道的���口名。pywebview 把它挂在 window.pywebview.api 上。
+    #: 探针页面自己知道的接口名。pywebview 把它挂在 window.pywebview.api 上。
     API_NAME = "bgm_probe"
 
     def __init__(
@@ -137,7 +189,16 @@ class WebviewProbe:
         if window is None:
             return []
         try:
-            self._ready.wait(self._timeout)
+            # 不是第一个结果就收手：这一页给出的往往还是播放页，要再
+            # 等一会儿，等它跳到真正的媒体地址。跳不过去就等到超时，
+            # 把拿到的都交出去。
+            deadline = time.monotonic() + self._timeout
+            while time.monotonic() < deadline:
+                with self._lock:
+                    found = list(self._streams)
+                if any(_is_media_url(item[0]) for item in found):
+                    break
+                time.sleep(0.3)
         finally:
             self._close_window(window)
         with self._lock:
@@ -224,28 +285,45 @@ class WebviewProbe:
         就会静默地什么都拿不到——所以每轮都要问一句「脚本跑起来没有」。
         """
         deadline = time.monotonic() + self._timeout
+        last_href = ""
         while time.monotonic() < deadline:
             try:
                 state = window.evaluate_js(_JS_CHECK)
             except Exception:  # noqa: BLE001 - 页面还没准备好
                 time.sleep(0.4)
                 continue
-            if state == "watching":
-                return
+            if state != "watching":
+                # 没在跑就注入一次。页面跳到下一个地址之后，注入的脚本
+                # 就没了（新的页面是新的上下文），所以这一轮要一直注入，
+                # 不能注入成功就收手。
+                try:
+                    window.evaluate_js(_JS_WATCH)
+                except Exception as exc:  # noqa: BLE001 - 注入失败就下一轮
+                    log.debug("cannot inject the probe: %s", exc)
+                    time.sleep(0.4)
+                    continue
+                try:
+                    state = window.evaluate_js(_JS_CHECK)
+                except Exception:  # noqa: BLE001
+                    continue
+                if state != "watching":
+                    # 页面还没加载好的时候 evaluate_js 会返回 None，
+                    # 这不是错误，只是还没准备好。刷屏没有意义，
+                    # 真正失败（一直起不来）会在超时后由调用方报出来。
+                    log.debug("the probe is not running yet: %r", state)
+                    time.sleep(0.4)
+                    continue
+            # 这一页现在是哪个地址。变了就是跳走了。
             try:
-                window.evaluate_js(_JS_WATCH)
-            except Exception as exc:  # noqa: BLE001 - 注入失败就下一轮
-                log.debug("cannot inject the probe: %s", exc)
-                time.sleep(0.4)
-                continue
-            try:
-                state = window.evaluate_js(_JS_CHECK)
-            except Exception:  # noqa: BLE001
-                continue
-            if state == "watching":
-                return
-            log.warning("the probe did not start: %r", state)
-            time.sleep(0.4)
+                href = window.evaluate_js(_JS_LOCATION)
+            except Exception:  # noqa: BLE001 - 跳转过程中会短暂地读不到
+                href = ""
+            if isinstance(href, str) and href and href != last_href:
+                if last_href:
+                    # 跳到了别的地方：那个地方就是答案。
+                    self.on_bgm_stream(href, "location")
+                last_href = href
+            time.sleep(0.3)
 
     def _close_window(self, window: Any) -> None:
         try:

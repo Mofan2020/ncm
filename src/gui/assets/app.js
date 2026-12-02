@@ -856,8 +856,11 @@ function fillSettingsForm() {
     setValue('bili-danmaku-color', String(
         bili.danmaku_color === undefined || bili.danmaku_color === null
             ? -1 : bili.danmaku_color));
-    setValue('bili-danmaku-size-min', String(bili.danmaku_size_min || 0));
-    setValue('bili-danmaku-size-max', String(bili.danmaku_size_max || 0));
+    // 字号上下限现在是下拉框，只有「不限 / 12 / 18 / 25」四个值。
+    // 旧配置里可能存着别的数（手打进去的），那个值在这个下拉框里
+    // 不存在，选不中就当「不限」，不然界面会显示空白。
+    setValue('bili-danmaku-size-min', danmakuSizeOption(bili.danmaku_size_min));
+    setValue('bili-danmaku-size-max', danmakuSizeOption(bili.danmaku_size_max));
     setValue('bili-danmaku-colors', (bili.danmaku_colors || []).join(', '));
     setValue('bili-danmaku-blocked-words', (bili.danmaku_blocked_words || []).join(', '));
     setValue('bili-danmaku-blocked-users', (bili.danmaku_blocked_users || []).join(', '));
@@ -972,6 +975,12 @@ function renderFolderList() {
         row.append(label, remove);
         container.appendChild(row);
     });
+}
+
+/** The size dropdown only has these values; anything else means "no limit". */
+function danmakuSizeOption(value) {
+    const number = Number(value) || 0;
+    return [12, 18, 25].indexOf(number) >= 0 ? String(number) : '0';
 }
 
 function setValue(id, value) {
@@ -12304,6 +12313,8 @@ const biliDetail = {
     commentLoading: false,
     replyTo: null,
     danmaku: [],
+    danmakuTotal: 0,
+    danmakuFiltered: 0,
     danmakuCursor: 0,
     danmakuMode: '',
     danmakuKeyword: ''
@@ -13028,8 +13039,21 @@ function renderBiliDanmaku() {
     if (!list) return;
     list.innerHTML = '';
     const items = biliVisibleDanmaku();
+    const total = biliDetail.danmakuTotal || 0;
     if (!items.length) {
-        list.appendChild(buildStateBlock('message-square', t('bili.danmaku_empty'), ''));
+        if (total > 0) {
+            // 视频本来有弹幕，是设置把它们全滤掉了。这两件事要分开说，
+            // 否则用户只会看到「这个视频还没有弹幕」。
+            list.appendChild(buildStateBlock(
+                'message-square',
+                t('bili.danmaku_all_filtered', { count: total }),
+                t('bili.danmaku_all_filtered_hint'),
+                t('bili.danmaku_open_settings'),
+                () => openSettingsModal()
+            ));
+        } else {
+            list.appendChild(buildStateBlock('message-square', t('bili.danmaku_empty'), ''));
+        }
     } else {
         items.forEach((item) => {
             const row = document.createElement('div');
@@ -13047,7 +13071,7 @@ function renderBiliDanmaku() {
     }
     const hidden = document.getElementById('bili-danmaku-hidden');
     if (hidden) {
-        const count = biliDetail.danmaku.length - items.length;
+        const count = Math.max(0, total - items.length);
         hidden.hidden = count <= 0;
         hidden.textContent = t('bili.danmaku_hidden', { count: count });
     }
@@ -13063,6 +13087,10 @@ async function loadBiliDanmaku() {
         const result = await state.api.get_bilibili_danmaku(bvid, 0);
         if (!result || !result.success) return;
         biliDetail.danmaku = result.items || [];
+        // 桥接层已经把设置过滤过了，这里留着总数和被藏起来的数量，
+        // 全被滤光时要能说清楚是设置的问题，不是这个视频没有弹幕。
+        biliDetail.danmakuTotal = Number(result.total) || 0;
+        biliDetail.danmakuFiltered = Number(result.hidden) || 0;
         resetBiliDanmakuCursor(biliVideoTime());
         renderBiliDanmaku();
     } catch (err) {
