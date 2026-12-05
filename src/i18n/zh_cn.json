@@ -1607,6 +1607,7 @@
       "lx": "类型",
       "isfinish": "进度",
       "sortType": "排序"
-    }
+    },
+    "unfavorite": "取消收藏"
   }
 }

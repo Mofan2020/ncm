@@ -607,6 +607,32 @@ class GuiBridge:
         self.settings.update_download(download_dir=str(chosen))
         return str(chosen)
 
+    def choose_folder(self) -> dict[str, Any]:
+        """弹原生对话框选一个文件夹，**不写任何设置**。
+
+        跟 :meth:`choose_directory` 的区别有两个，都是要紧的：
+
+        * 那个会顺手把全局的下载目录改掉。这里不能改——每个来源各有各的
+          下载目录（B 站、番剧、插画、晋江），选一个就把全局的动了，
+          下次下载别的来源就跑错地方了。
+        * 那个返回的是一串路径，界面那边按 ``{success, path}`` 读，
+          于是永远读不到 ``success``，按钮点了没反应。
+        """
+        if not self._window:
+            return {"success": False, "path": ""}
+        try:
+            result = self._window.create_file_dialog(
+                webview.FOLDER_DIALOG,
+                directory=self._download_dir(),
+            )
+        except Exception as exc:
+            self.logger.warning("folder dialog failed: %s", exc)
+            return {"success": False, "path": ""}
+        if not result:
+            return {"success": False, "path": ""}
+        chosen = result[0] if isinstance(result, list | tuple) else result
+        return {"success": True, "path": str(chosen)}
+
     # ------------------------------------------------------------- login cookie
     def export_login_cookie(self) -> dict[str, Any]:
         """把当前登录 cookie 存成一个文件，方便在另一台设备上免密登录。

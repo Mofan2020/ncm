@@ -246,6 +246,24 @@ _ROW_TITLE_FALLBACK = re.compile(
 )
 
 
+#: 封面图主机。``i9-static`` 直接回图片，其它前缀会 301 到它那里。
+COVER_HOST = "i9-static.jjwxc.net"
+
+
+def _cover_url(novel_id: str) -> str:
+    """封面图地址。
+
+    晋江的封面是 ``novelimage.php?novelid=…&coverid=…&ver=…``——后两个是
+    详情页上才有的（``ver`` 是图的哈希）。**只要小说号就够**：同一个地址
+    照样回封面（实测 200，400x560）。搜索结果里没有图片字段，卡片要是照
+    详情页那样等详情回来才画，等于一片灰。
+    """
+    key = str(novel_id or "").strip()
+    if not key:
+        return ""
+    return f"https://{COVER_HOST}/novelimage.php?novelid={key}"
+
+
 def _split_tags(raw: str) -> tuple[str, list[str]]:
     """把 ``简介：xxx&#10;标签：a b c`` 拆成简介和标签。"""
     text = (raw or "").replace("&#10;", "\n").replace("&amp;", "&")
@@ -302,6 +320,8 @@ def _parse_search_rows(html: str) -> list[dict[str, Any]]:
         results.append({
             "novel_id": novel_id,
             "title": title,
+            # 搜索结果表格里没有图片，但封面地址只要小说号就能拼出来。
+            "cover": _cover_url(novel_id),
             "author": cell(0),
             "type": cell(2),
             "originality": type_parts[0] if len(type_parts) > 0 else "",

@@ -4300,3 +4300,9 @@ overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
     background: rgba(214, 122, 54, 0.16);
     color: #d67a36;
 }
+
+/* 晋江详情页的收藏按钮：收藏了要看得见（图标填色 + 按钮变红）。 */
+.jjwxc-detail-actions .btn-icon.is-active {
+    color: #f43f5e;
+    background: rgba(244, 63, 94, 0.14);
+}

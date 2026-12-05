@@ -7927,6 +7927,12 @@ function bindStaticEvents() {
     document.getElementById('btn-choose-dir').addEventListener('click', chooseDirectory);
     const biliDir = document.getElementById('btn-bili-download-dir');
     if (biliDir) biliDir.addEventListener('click', chooseBiliDirectory);
+    // Pixiv 的下载目录：这个按钮一直没接上事件，点了没反应。
+    const pixivDir = document.getElementById('btn-pixiv-choose-dir');
+    if (pixivDir) {
+        pixivDir.addEventListener('click',
+            () => chooseSourceDownloadDir('pixiv-download-dir'));
+    }
     document.getElementById('btn-save-settings').addEventListener('click', saveSettings);
     document.getElementById('btn-reset-settings').addEventListener('click', resetSettings);
     document.getElementById('language-select').addEventListener('change', (event) => {
@@ -15935,16 +15941,28 @@ function renderBangumiSites() {
     });
 }
 
-async function chooseBangumiDownloadDir() {
+/**
+ * 选一个下载目录，填进对应的输入框。
+ *
+ * 走 ``choose_folder`` 而不是 ``choose_directory``：后者返回的是一串路径
+ * （界面这边按 ``{success, path}`` 读，所以永远读不到 ``success``，按钮
+ * 点了没反应），而且它会顺手把**全局**的下载目录改掉——每个来源各有各的
+ * 下载目录，动全局的会连累别的来源。
+ */
+async function chooseSourceDownloadDir(inputId) {
     try {
-        const result = await state.api.choose_directory();
+        const result = await state.api.choose_folder();
         if (result && result.success && result.path) {
-            const input = document.getElementById('bangumi-download-dir');
+            const input = document.getElementById(inputId);
             if (input) input.value = result.path;
         }
     } catch (err) {
         /* 忽略：没有桌面对话框的环境里会失败 */
     }
+}
+
+async function chooseBangumiDownloadDir() {
+    await chooseSourceDownloadDir('bangumi-download-dir');
 }
 
 /** Add a mirror the user typed in. */
@@ -16186,6 +16204,11 @@ function bindJjwxcFeatures() {
     const lineHeight = document.getElementById('jjwxc-reader-line-height');
     if (lineHeight) {
         lineHeight.addEventListener('input', updateJjwxcSettingValues);
+    }
+    const chooseDir = document.getElementById('btn-jjwxc-choose-dir');
+    if (chooseDir) {
+        chooseDir.addEventListener('click',
+            () => chooseSourceDownloadDir('jjwxc-download-dir'));
     }
     const save = document.getElementById('btn-jjwxc-settings-save');
     if (save) {

@@ -1607,6 +1607,7 @@
       "lx": "Genre",
       "isfinish": "Status",
       "sortType": "Order"
-    }
+    },
+    "unfavorite": "Remove from favourites"
   }
 }

@@ -25,6 +25,7 @@ APP_JS = (ASSETS / "app.js").read_text(encoding="utf-8")
 JJWXC_JS = (ASSETS / "jjwxc.js").read_text(encoding="utf-8")
 READER_JS = (ASSETS / "jjwxc-reader.js").read_text(encoding="utf-8")
 READER_WINDOW_JS = (ASSETS / "jjwxc-reader-window.js").read_text(encoding="utf-8")
+STYLE = (ASSETS / "style.css").read_text(encoding="utf-8")
 
 
 def _catalogue(name: str) -> dict:
@@ -221,3 +222,51 @@ def test_the_reader_window_is_a_user_setting():
     """开不开新窗口由设置说了算。"""
     assert "reader_window" in JJWXC_JS
     assert "reader_window" in BRIDGE
+
+
+def test_the_reader_setting_is_read_from_the_loaded_settings():
+    """设置要从 app.js 的 state.settings 里读。
+
+    页面自己那份（jjwxcState.readerSettings）只有保存过设置之后才有值——
+    只用它的话，「阅读时开新窗口」在重启后是不生效的，读着读着又回到主
+    窗口里读。
+    """
+    assert "jjwxcSettings()" in JJWXC_JS
+    helper = JJWXC_JS[JJWXC_JS.find("function jjwxcSettings("):]
+    helper = helper[:helper.find("\n}\n") + 3]
+    assert "state.settings" in helper
+    assert "state.settings.jjwxc" in helper
+
+
+def test_the_choose_folder_buttons_say_choose_a_folder():
+    """「选下载目录」的按钮不能写成「选择图片」。"""
+    for button in ("btn-bangumi-choose-dir", "btn-pixiv-choose-dir",
+                   "btn-jjwxc-choose-dir"):
+        block = re.search(rf'id="{button}".*?</button>', HTML, re.S)
+        assert block, f"{button} is missing"
+        assert 'data-i18n="settings.choose_dir"' in block.group(0), button
+        assert "choose_background" not in block.group(0), button
+
+
+def test_every_choose_folder_button_is_wired():
+    """每个「选下载目录」的按钮都要有事件。"""
+    for button in ("btn-pixiv-choose-dir", "btn-jjwxc-choose-dir"):
+        assert button in APP_JS, f"{button} has no handler"
+
+
+def test_the_folder_dialog_does_not_touch_the_global_download_dir():
+    """选目录不能顺手改掉全局的下载目录。
+
+    每个来源各有各的下载目录，动全局的会连累别的来源。
+    """
+    body = BRIDGE[BRIDGE.find("def choose_folder("):]
+    body = body[:body.find("\n    def ") if "\n    def " in body else 2000]
+    assert "update_download" not in body
+    assert '"success": True' in body
+
+
+def test_the_favourite_button_shows_that_it_is_favourited():
+    """收藏了要看得见：图标填上、按钮变红。"""
+    assert "setIcon(favButton, 'star', { filled: favorite })" in JJWXC_JS
+    assert "jjwxc-detail-actions .btn-icon.is-active" in STYLE
+    assert "is-active" in JJWXC_JS

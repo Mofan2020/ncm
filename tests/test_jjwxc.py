@@ -65,6 +65,20 @@ def test_the_search_rows_are_parsed():
     assert first["progress"] in ("连载", "完结")
 
 
+def test_the_search_rows_carry_a_cover():
+    """搜索结果要带封面地址，不然卡片是一片灰。
+
+    结果表格里没有图片字段，但封面地址只要小说号就能拼出来（实测
+    ``novelimage.php?novelid=…`` 直接回图，不需要 coverid / ver）。
+    """
+    rows = _parse_search_rows(_read("jjwxc_search_rows.html"))
+    assert rows
+    for row in rows:
+        assert row["cover"], row
+        assert f"novelid={row['novel_id']}" in row["cover"]
+        assert row["cover"].startswith("https://")
+
+
 def test_the_search_rows_keep_the_intro_and_the_tags():
     """作品那一格的 title 属性里带着简介和标签。"""
     rows = _parse_search_rows(_read("jjwxc_search_rows.html"))

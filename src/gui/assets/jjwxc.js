@@ -46,6 +46,33 @@ function jjwxcApi() {
     return (typeof state !== 'undefined' && state.api) ? state.api : null;
 }
 
+/**
+ * 一本书的封面地址。
+ *
+ * 搜索结果里后端已经给了封面；本地的收藏和历史是另一批数据，早先记下的
+ * 可能没有封面——按小说号补一个，免得卡片是灰的。
+ */
+function jjwxcCover(item) {
+    const novel = item || {};
+    if (novel.cover) return novel.cover;
+    const key = String(novel.novel_id || '').trim();
+    if (!key) return '';
+    return 'https://i9-static.jjwxc.net/novelimage.php?novelid=' + key;
+}
+
+/**
+ * 晋江的设置。
+ *
+ * 先看 app.js 的 ``state.settings``（启动时加载好、每次保存后都会更新），
+ * 页面自己那份只当兜底——它只有保存过设置之后才有值。
+ */
+function jjwxcSettings() {
+    if (typeof state !== 'undefined' && state.settings && state.settings.jjwxc) {
+        return state.settings.jjwxc;
+    }
+    return jjwxcState.readerSettings || {};
+}
+
 function jjwxcSetState(id, message) {
     const el = jjwxcEl(id);
     if (el) el.textContent = message || '';
@@ -283,7 +310,7 @@ function renderJjwxcFavorites() {
             novel_id: item.novel_id,
             title: item.title,
             author: item.author,
-            cover: item.cover,
+            cover: jjwxcCover(item),
             word_count: item.word_count,
             progress: item.status
         }, {
@@ -330,7 +357,7 @@ function renderJjwxcHistory() {
             novel_id: item.novel_id,
             title: item.title,
             author: item.author,
-            cover: item.cover
+            cover: jjwxcCover(item)
         }, {
             onClick: (entry) => JjwxcUI.openDetail(entry.novel_id)
         });
@@ -432,7 +459,7 @@ function renderJjwxcDetail() {
     const chapters = jjwxcEl('jjwxc-detail-chapters');
     if (chapters) {
         chapters.innerHTML = '';
-        const showVip = jjwxcState.readerSettings.show_vip_chapters !== false;
+        const showVip = jjwxcSettings().show_vip_chapters !== false;
         const list = (detail.chapters || []).filter(
             (chapter) => showVip || !chapter.is_vip);
         list.forEach((chapter) => {
@@ -447,12 +474,17 @@ function renderJjwxcDetail() {
             chapters.appendChild(empty);
         }
     }
-    // 收藏按钮的状态
+    // 收藏按钮的状态：图标填上、按钮变红，不然收藏了看不出来。
     const favButton = jjwxcEl('btn-jjwxc-detail-favorite');
     if (favButton) {
         const favorite = !!(detail && detail.favorite);
         favButton.classList.toggle('is-active', favorite);
         favButton.setAttribute('aria-pressed', favorite ? 'true' : 'false');
+        // 提示也跟着变：收藏了之后按下去是「取消收藏」。
+        favButton.title = favorite ? t('jjwxc.unfavorite') : t('jjwxc.favorite');
+        if (typeof setIcon === 'function') {
+            setIcon(favButton, 'star', { filled: favorite });
+        }
     }
 }
 
@@ -460,6 +492,9 @@ function renderJjwxcDetail() {
 const JjwxcUI = {
     /** app.js 切到本页时叫一声：把当前那一页刷新一遍。 */
     enter() {
+        // 设置每次进来都读一遍：用户在设置面板里改了字号或背景，这一页
+        // 立刻就按新的来。
+        JjwxcUI.reloadSettings();
         if (jjwxcState.tab === 'favorites') loadJjwxcFavorites(true);
         else if (jjwxcState.tab === 'history') loadJjwxcHistory(true);
         else if (!jjwxcState.filters || !Object.keys(jjwxcState.filters).length) {
@@ -587,7 +622,11 @@ const JjwxcUI = {
     async readChapter(novelId, chapter) {
         const api = jjwxcApi();
         if (!api || !chapter) return;
-        const settings = jjwxcState.readerSettings || {};
+        // 设置要从 app.js 的 state.settings 里读：那边是启动时就加载好的，
+        // 页面自己那份（jjwxcState.readerSettings）只有保存过设置之后才有
+        // 值——只用它的话，「阅读时开新窗口」这个开关在重启后是不生效的，
+        // 读着读着又回到主窗口里读。
+        const settings = jjwxcSettings();
         if (settings.reader_window) {
             try {
                 const result = await api.jjwxc_open_reader(novelId, chapter.chapter_id);
@@ -622,7 +661,7 @@ const JjwxcUI = {
             const content = await api.jjwxc_chapter(novelId, chapter.chapter_id);
             const detail = jjwxcState.detail || {};
             if (window.JjwxcReader) {
-                window.JjwxcReader.applySettings(panel, jjwxcState.readerSettings);
+                window.JjwxcReader.applySettings(panel, jjwxcSettings());
                 window.JjwxcReader.render(scroller || panel, {
                     title: detail.title || '',
                     chapter_title: chapter.title || '',
@@ -722,7 +761,7 @@ const JjwxcUI = {
             jjwxcState.readerSettings = (settings && settings.jjwxc) || {};
             const panel = jjwxcEl('jjwxc-reader');
             if (panel && window.JjwxcReader) {
-                window.JjwxcReader.applySettings(panel, jjwxcState.readerSettings);
+                window.JjwxcReader.applySettings(panel, jjwxcSettings());
             }
         } catch (err) {
             /* 读不到设置就用默认值 */
