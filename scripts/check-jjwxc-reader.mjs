@@ -145,9 +145,13 @@ const plainWritten = {};
 plain.style.setProperty = (name, value) => { plainWritten[name] = value; };
 plain.style.removeProperty = (name) => { delete plainWritten[name]; };
 reader.applySettings(plain, { reader_background: 'system' });
-check('"follow the app" leaves the background to the CSS',
+check('"follow the app" does not pin a colour',
     plainWritten['--jjwxc-bg'] === undefined
-    && plain.dataset.jjwxcBackground === undefined);
+    && plainWritten['--jjwxc-fg'] === undefined);
+// 标记要留着：「跟随应用」的深色规则选择器就是
+// [data-jjwxc-background="system"]，把属性删掉它永远匹配不上。
+check('"follow the app" leaves the marker the dark rule needs',
+    plain.dataset.jjwxcBackground === 'system');
 
 // --- the reading progress -------------------------------------------------
 const scroller = document.getElementById('jr-scroller');

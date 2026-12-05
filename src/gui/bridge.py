@@ -21,6 +21,7 @@ import sys
 import tempfile
 import threading
 import time
+import uuid
 from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
@@ -161,6 +162,8 @@ class GuiBridge:
         self._webview_module: Any = None  # Injected by main.py
         #: The Bilibili player windows, one per video that is playing.
         self._bili_player_windows: dict[str, Any] = {}
+        # 晋江阅读器的窗口，按开窗口时发下去的 token 记住。
+        self._jjwxc_reader_windows: dict[str, Any] = {}
 
         # ---- player state ----------------------------------------------------
         self.library = get_library()
@@ -3228,11 +3231,17 @@ class GuiBridge:
 
         用户在设置里关掉「阅读时开新窗口」的时候，前端不调这个方法，
         直接在主窗口里读。这个方法只负责开窗口。
+
+        窗口按一个随机的 ``token`` 记住（跟 B 站播放窗口一个路子）：阅读器
+        要把自己关掉的时候，只能请后端来关——``window.close()`` 在
+        pywebview 的独立窗口里是个空操作，那个 API 只对有 opener 的浏览器
+        弹窗有效。
         """
         novel = str(novel_id or "").strip()
         if not novel:
             return {"success": False, "message": "缺少小说编号"}
-        url = self._jjwxc_reader_url(novel, str(chapter_id or ""))
+        token = uuid.uuid4().hex[:12]
+        url = self._jjwxc_reader_url(novel, str(chapter_id or ""), token)
         if self._webview_module is None:
             # 开发模式下没有真窗口：主窗口自己接管。
             self._call_js("onJjwxcReaderFallback", {"url": url})
@@ -3250,12 +3259,32 @@ class GuiBridge:
         except Exception as exc:  # noqa: BLE001 - 界面不能看到这个
             self.logger.warning("could not open the reader window: %s", exc)
             return {"success": False, "message": str(exc)}
+        self._jjwxc_reader_windows[token] = window
         self._ensure_window_bridge(window)
-        return {"success": True, "url": url}
+        return {"success": True, "url": url, "token": token}
 
-    def _jjwxc_reader_url(self, novel_id: str, chapter_id: str) -> str:
-        """阅读器页面的地址。"""
-        query = urlencode({"novel": novel_id, "chapter": chapter_id})
+    def jjwxc_close_reader(self, token: str = "") -> dict[str, Any]:
+        """关掉一个阅读器窗口（由那个窗口自己请求）。
+
+        ``token`` 是开窗口时发下去的那个。找不到就当已经关了——用户连点
+        两下关闭按钮不该报错。
+        """
+        key = str(token or "").strip()
+        window = self._jjwxc_reader_windows.pop(key, None)
+        if window is None:
+            return {"success": True, "closed": False}
+        try:
+            window.destroy()
+        except Exception as exc:  # noqa: BLE001 - 窗口可能已经没了
+            self.logger.info("could not destroy the reader window: %s", exc)
+            return {"success": True, "closed": False}
+        return {"success": True, "closed": True}
+
+    def _jjwxc_reader_url(self, novel_id: str, chapter_id: str,
+                          token: str = "") -> str:
+        """阅读器页面的地址。``token`` 让那个窗口能请后端把自己关掉。"""
+        query = urlencode({"novel": novel_id, "chapter": chapter_id,
+                           "w": token})
         from src.resources import resource_path
         html_path = resource_path("src", "gui", "assets", "jjwxc-reader.html")
         media = getattr(self, "media", None)

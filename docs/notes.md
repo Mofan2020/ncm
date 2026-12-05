@@ -3915,7 +3915,37 @@ Python。这一步踩了三个坑：
 下载目录改掉（每个来源各有各的下载目录，动全局的会连累别的来源）。
 新加的 ``choose_folder()`` 返回 ``{success, path}`` 并且**不写任何设置**。
 
-### 九、没做的 / 做不到的
+### 九、进度条和阅读器窗口的三个毛病（v3.34.2 修）
+
+**下载更新时进度条变成「[object Object]」。** 这个是我自己弄坏的：上一轮加
+``onJjwxcReaderFallback`` 时用的 patch 锚点没有精确命中，工具退回「块匹配」，
+顺手把 ``onAppUpdateProgress`` 里的 ``renderUpdateProgress(payload)`` 改成了
+``renderAppUpdate(payload)``。后者把参数当一行文字写进状态栏，传进去的是
+``{received, total, speed}`` 对象，界面上就成了「[object Object]」。
+``git log -S`` 能直接追到那次提交。
+
+教训就是那条老规矩：patch 返回 ``Non-exact match`` 的时候必须逐行读 diff，
+我那次只看了新增的行，没看被改掉的那一行。
+
+**阅读器窗口的两个按钮点了没反应。**
+
+* 换背景：排版设置写在了 ``#jr-reader`` 上，而背景是 ``.jr-root`` 画的。
+  CSS 变量只往下继承，写在子节点上永远到不了父节点的 ``background``。
+  改成写在根节点上。
+* 关窗口：只写了 ``window.close()``。那个 API 只对浏览器里 ``window.open``
+  出来的弹窗有效，pywebview 的独立窗口里是空操作。窗口是后端建的，所以开
+  窗口时发一个随机 token 下去，阅读器拿它请后端 ``jjwxc_close_reader`` 销毁
+  那个窗口。
+
+顺带补了「跟随应用」的一个洞：``applySettings`` 之前会把这个标记删掉，而
+深色规则的选择器正是 ``[data-jjwxc-background="system"]``，于是一路删了个
+干净，深色下阅读器是白的。现在留着标记、只清颜色变量。
+
+这三处都配了检查，而且都拿「故意改坏的副本」验过会红：
+``scripts/check-update-progress.mjs``（改坏后 7 项红）、
+``scripts/check-jjwxc-reader-window.mjs``（改坏后 5 项红）。
+
+### 十、没做的 / 做不到的
 
 - **VIP 章节读不了。** 不登录就只有免费章节能看，这是晋江的限制，不是没实现。
 - **没有做导出成图片或者别的格式。** 下载只出 TXT。

@@ -4257,7 +4257,10 @@ overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
     z-index: 45;
     display: flex;
     flex-direction: column;
-    background: var(--panel, #fff);
+    /* 阅读背景跟着主题走（applySettings 把 --jjwxc-bg 写在这个节点上），
+       没设过就退回面板色。 */
+    background: var(--jjwxc-bg, var(--panel, #fff));
+    color: var(--jjwxc-fg, inherit);
 }
 
 .jjwxc-reader-head {

@@ -16,6 +16,8 @@
         settings: {},
         novelId: '',
         chapterId: '',
+        /** 开窗口时后端发的 token，关窗口要用它。 */
+        token: '',
         detail: null,
         chapter: null,
         index: -1,
@@ -186,7 +188,9 @@
             }
             sub.textContent = parts.join(' · ');
         }
-        window.JjwxcReader.applySettings(reader, state.settings);
+        // 排版写在**根节点**上：背景是 .jr-root 画的，CSS 变量只往下继承，
+        // 写在 #jr-reader 上的话，换背景按钮点了看着没反应。
+        window.JjwxcReader.applySettings(el('jr-root'), state.settings);
         window.JjwxcReader.render(reader, {
             title: detail.title,
             chapter_title: state.chapter ? state.chapter.title : '',
@@ -212,12 +216,32 @@
         }
     }
 
+    /**
+     * 关掉这个窗口。
+     *
+     * 不能只写 ``window.close()``：在 pywebview 的独立窗口里那是空操作
+     * （那个 API 只对浏览器里 window.open 出来的弹窗有效）。窗口是后端
+     * 建的，所以请后端按 token 关。
+     */
+    async function closeWindow() {
+        const token = state.token;
+        if (state.api && token && typeof state.api.jjwxc_close_reader === 'function') {
+            try {
+                await state.api.jjwxc_close_reader(token);
+                return;
+            } catch (err) {
+                /* 关不掉也要往下试 window.close */
+            }
+        }
+        window.close();
+    }
+
     /** 字号变了：立刻生效，也存下去。 */
     function changeFontSize(delta) {
         const current = Number(state.settings.reader_font_size) || 18;
         const next = Math.min(32, Math.max(12, current + delta));
         state.settings.reader_font_size = next;
-        window.JjwxcReader.applySettings(el('jr-reader'), state.settings);
+        window.JjwxcReader.applySettings(el('jr-root'), state.settings);
         if (state.api) {
             state.api.update_settings('jjwxc', { reader_font_size: next })
                 .catch(() => { /* 存不上也不该打断阅读 */ });
@@ -231,7 +255,7 @@
         const index = order.indexOf(current);
         const next = order[(index + 1) % order.length];
         state.settings.reader_background = next;
-        window.JjwxcReader.applySettings(el('jr-reader'), state.settings);
+        window.JjwxcReader.applySettings(el('jr-root'), state.settings);
         if (state.api) {
             state.api.update_settings('jjwxc', { reader_background: next })
                 .catch(() => { /* 存不上也不该打断阅读 */ });
@@ -246,7 +270,9 @@
         const theme = el('jr-theme');
         if (theme) theme.addEventListener('click', cycleTheme);
         const close = el('jr-close');
-        if (close) close.addEventListener('click', () => window.close());
+        if (close) {
+            close.addEventListener('click', () => closeWindow());
+        }
         const prev = el('jr-prev');
         if (prev) {
             prev.addEventListener('click', () => {
@@ -285,6 +311,7 @@
         const params = queryParams();
         state.novelId = params.novel || '';
         state.chapterId = params.chapter || '';
+        state.token = params.w || '';
         try {
             state.translations = await state.api.get_translations() || {};
         } catch (err) {

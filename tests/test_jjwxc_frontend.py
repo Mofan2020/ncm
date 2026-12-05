@@ -218,6 +218,31 @@ def test_the_reader_settings_reach_both_places():
         assert field in READER_WINDOW_JS, field
 
 
+def test_the_reader_window_can_close_itself():
+    """关窗口要请后端关。
+
+    ``window.close()`` 在 pywebview 的独立窗口里是空操作——那个 API 只对
+    浏览器里 window.open 出来的弹窗有效。所以开窗口时发一个 token 下去，
+    阅读器拿它请后端销毁那个窗口。
+    """
+    assert "def jjwxc_close_reader(" in BRIDGE
+    assert '"w": token' in BRIDGE, "the token has to travel in the url"
+    assert "jjwxc_close_reader" in READER_WINDOW_JS
+    assert "state.token" in READER_WINDOW_JS
+
+
+def test_the_reader_background_goes_onto_the_root_element():
+    """背景写在根节点上，不是正文那个 div 上。
+
+    CSS 变量只往下继承，写在 #jr-reader 上的话，画背景的 .jr-root 收不到，
+    换背景按钮点了看着没反应。
+    """
+    assert "applySettings(el('jr-root')" in READER_WINDOW_JS
+    assert "applySettings(el('jr-reader')" not in READER_WINDOW_JS
+    # 「跟随应用」要留标记，深色规则靠它匹配
+    assert "dataset.jjwxcBackground = 'system'" in READER_JS
+
+
 def test_the_reader_window_is_a_user_setting():
     """开不开新窗口由设置说了算。"""
     assert "reader_window" in JJWXC_JS

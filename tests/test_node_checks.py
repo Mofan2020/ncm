@@ -38,6 +38,8 @@ CHECKS = (
     ("check-pixiv-viewer.mjs", "the Pixiv full-screen image viewer"),
     ("check-jjwxc-reader.mjs", "the JJWXC reader"),
     ("check-jjwxc-page.mjs", "the JJWXC page"),
+    ("check-update-progress.mjs", "the update download progress"),
+    ("check-jjwxc-reader-window.mjs", "the JJWXC reader window buttons"),
     ("check-settings-form.mjs", "the settings form"),
 )
 

@@ -1315,7 +1315,10 @@ function renderUpdateProgress(payload) {
  */
 function onAppUpdateProgress(payload) {
     if (appUpdate.stage !== 'downloading') appUpdate.stage = 'downloading';
-    renderAppUpdate(payload);
+    // 这个回调收到的是**下载进度**（收到多少、总多少、速度），要交给
+    // renderUpdateProgress 画进度条。交给 renderAppUpdate 的话，它把
+    // 参数当一行文字写进状态栏，界面上就是「[object Object]」。
+    renderUpdateProgress(payload);
 }
 
 /** 当阅读器窗口开不了时，前端回调：直接在主窗口里读。 */

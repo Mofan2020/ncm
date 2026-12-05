@@ -56,8 +56,10 @@
             container.style.setProperty('--jjwxc-muted', colors.muted);
             container.dataset.jjwxcBackground = theme;
         } else {
-            // 「跟随系统」：交给 CSS 里的浅色/深色规则定。
-            container.removeAttribute('data-jjwxc-background');
+            // 「跟随应用」：颜色交给 CSS 里的浅色/深色规则定。**标记要留着**：
+            // 那条深色规则的选择器是 [data-jjwxc-background="system"]，把属性
+            // 删掉的话它永远匹配不上，深色下阅读器是白的。
+            container.dataset.jjwxcBackground = 'system';
             container.style.removeProperty('--jjwxc-bg');
             container.style.removeProperty('--jjwxc-fg');
             container.style.removeProperty('--jjwxc-muted');
