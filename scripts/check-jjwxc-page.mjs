@@ -23,7 +23,10 @@ import { fileURLToPath } from 'node:url';
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const appPath = path.join(root, 'src', 'gui', 'assets', 'app.js');
 const app = fs.readFileSync(appPath, 'utf8');
-const pagePath = path.join(root, 'src', 'gui', 'assets', 'jjwxc.js');
+// 源码可以指向另一份，好让这条检查能被「故意改坏」验一遍。
+const pagePath = process.env.NCM_JJWXC_JS
+    ? path.resolve(process.env.NCM_JJWXC_JS)
+    : path.join(root, 'src', 'gui', 'assets', 'jjwxc.js');
 const page = fs.readFileSync(pagePath, 'utf8');
 
 /** Pull a function out of the source, braces balanced. */
@@ -78,7 +81,10 @@ class FakeElement {
         this.children = [];
         this.className = '';
         this.textContent = '';
-        this.innerHTML = '';
+        // 真 DOM 里 ``innerHTML = ''`` 会删光子节点；假元素只存字符串的话，
+        // 重画之后 children 里还堆着上一次的节点，断言读到的永远是第一次
+        // 画的那行——测试「通过」，读的是旧东西。
+        this._html = '';
         this.style = { setProperty() {}, removeProperty() {} };
         this.dataset = {};
         this.hidden = false;
@@ -89,6 +95,11 @@ class FakeElement {
         this.clientHeight = 400;
         this.classList = new FakeClassList();
         this.listeners = {};
+    }
+    get innerHTML() { return this._html; }
+    set innerHTML(value) {
+        this._html = String(value);
+        if (this._html === '') this.children.length = 0;
     }
     appendChild(node) { this.children.push(node); return node; }
     removeChild(node) { this.children = this.children.filter((c) => c !== node); }
@@ -114,13 +125,42 @@ const document = {
 };
 
 const calls = [];
+const intervals = [];
+const cleared = [];
+/** 假 t() 用的文案表（抄自 zh_cn.json 里这几条）。 */
+const templates = {
+    'jjwxc.download_status_pending': '排队中',
+    'jjwxc.download_status_running': '正在下载第 {index} / {total} 章',
+    'jjwxc.download_status_done': '下载完成，共 {count} 章（跳过 {skipped} 章 VIP）',
+    'jjwxc.download_status_failed': '下载失败',
+    'jjwxc.download_status_cancelled': '已停止',
+    'jjwxc.download_queued': '已加入下载队列。',
+    'jjwxc.download_cancelled': '下载已停止。',
+};
+
+/** jjwxc_download_queue 下次答什么。检查里会改它。 */
+let queueReply = { tasks: [], pending: 0, running: 0, done: 0,
+                   failed: 0, cancelled: 0 };
 const sandbox = {
     document,
     console,
     window: {},
     Math, JSON, Number, String, Boolean, Object, Array,
     setTimeout, clearTimeout,
-    t: (key) => key,
+    // 轮询用的定时器：记下来，检查里要看它有没有被开起来、有没有停掉。
+    setInterval: (fn, ms) => { intervals.push({ fn, ms }); return intervals.length; },
+    clearInterval: (id) => { cleared.push(id); },
+    // 真 t() 先查表再把 {index} 这类占位符换掉；这里照着做，才看得出
+    // 进度文案到底带没带上「第几章」。表里的几条抄自 zh_cn.json。
+    t: (key, params) => {
+        let text = templates[key] !== undefined ? templates[key] : String(key);
+        if (params) {
+            for (const [name, value] of Object.entries(params)) {
+                text = text.split('{' + name + '}').join(String(value));
+            }
+        }
+        return text;
+    },
     state: {
         api: {
             jjwxc_set_progress: async (...args) => {
@@ -128,6 +168,22 @@ const sandbox = {
                 return { success: true };
             },
             jjwxc_record_reading: async () => ({ success: true }),
+            jjwxc_download: async (...args) => {
+                calls.push(['download', ...args]);
+                return { success: true, id: 0, title: '某书' };
+            },
+            jjwxc_download_queue: async () => {
+                calls.push(['queue']);
+                return queueReply;
+            },
+            jjwxc_cancel_download_queue: async () => {
+                calls.push(['cancel']);
+                return { success: true, stopped: 1 };
+            },
+            jjwxc_clear_download_queue: async () => {
+                calls.push(['clear']);
+                return { success: true, removed: 1 };
+            },
         },
         settings: {},
     },
@@ -215,6 +271,85 @@ check('the ratio is read off the panel that holds the scroller',
 // reading.
 check('the reader binds the scroll handler',
     typeof JjwxcUI.bindReaderScroll === 'function');
+
+/* --- the download is queued, not run inline ------------------------------ */
+
+// 下载是后台线程在跑：点「下载」只排队，然后界面一秒问一次队列状态。
+// 同步下的话，一本几十章的书会让界面空好几分钟，用户既看不到进度也停不掉。
+calls.length = 0;
+setPageState({ detail: { novel_id: '123', title: '某书', author: '某人' } });
+const box = document.getElementById('jjwxc-download-queue');
+const list = document.getElementById('jjwxc-download-list');
+queueReply = {
+    tasks: [{ id: 0, novel_id: '123', title: '某书', status: 'running',
+              index: 3, total: 68, chapters: 0, skipped_vip: 0 }],
+    pending: 0, running: 1, done: 0, failed: 0, cancelled: 0,
+};
+await JjwxcUI.download();
+check('clicking download enqueues the book',
+    calls.some((call) => call[0] === 'download' && call[1] === '123'));
+check('the queue is read right after enqueuing',
+    calls.some((call) => call[0] === 'queue'));
+check('the queue panel is shown while a download runs', box.hidden === false);
+check('the queue shows one row per book', list.children.length === 1);
+
+// 没有那一行也照样往下走，让它报一条有名字的失败，而不是崩在 undefined 上。
+const rowOf = (index) => (list.children[index] || { children: [] });
+const statusOf = (index) => (rowOf(index).children[1] || { textContent: '',
+                                                           className: '' });
+const runningText = statusOf(0);
+check('a running download says which chapter it is on',
+    String(runningText.textContent).includes('3')
+    && String(runningText.textContent).includes('68'));
+check('a running download is marked running',
+    String(runningText.className).includes('is-running'));
+
+/* --- polling stops when nothing is left to do ---------------------------- */
+
+intervals.length = 0;
+cleared.length = 0;
+// 上一次 refresh 已经起了一个轮询，先把它清掉，才能测「忙的时候会不会
+// 再起一个」。
+vm.runInContext('jjwxcState.downloadTimer = null;', sandbox, { filename: pagePath });
+await JjwxcUI.refreshDownloadQueue();
+check('a busy queue starts a poller', intervals.length === 1);
+check('the poller runs once a second', intervals[0] && intervals[0].ms === 1000);
+
+queueReply = {
+    tasks: [{ id: 0, novel_id: '123', title: '某书', status: 'done',
+              index: 68, total: 68, chapters: 23, skipped_vip: 45 }],
+    pending: 0, running: 0, done: 1, failed: 0, cancelled: 0,
+};
+await JjwxcUI.refreshDownloadQueue();
+check('an idle queue stops the poller', cleared.length >= 1);
+
+const doneText = statusOf(0);
+check('a finished download says how many chapters it wrote',
+    String(doneText.textContent).includes('23'));
+check('a finished download says how many VIP chapters were skipped',
+    String(doneText.textContent).includes('45'));
+check('a finished download is marked done',
+    String(doneText.className).includes('is-done'));
+
+/* --- cancelling and clearing -------------------------------------------- */
+
+calls.length = 0;
+await JjwxcUI.cancelDownloadQueue();
+check('the stop button asks the backend to stop',
+    calls.some((call) => call[0] === 'cancel'));
+
+calls.length = 0;
+await JjwxcUI.clearDownloadQueue();
+check('clearing asks the backend to drop the finished tasks',
+    calls.some((call) => call[0] === 'clear'));
+
+/* --- an empty queue hides the panel ------------------------------------- */
+
+queueReply = { tasks: [], pending: 0, running: 0, done: 0, failed: 0,
+               cancelled: 0 };
+await JjwxcUI.refreshDownloadQueue();
+check('an empty queue hides the panel', box.hidden === true);
+check('an empty queue drops the old rows', list.children.length === 0);
 
 /* ----------------------------------------------------------------- report */
 

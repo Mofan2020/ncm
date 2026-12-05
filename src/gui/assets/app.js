@@ -16229,6 +16229,18 @@ function bindJjwxcFeatures() {
             if (window.JjwxcUI) JjwxcUI.clearHistory();
         });
     }
+    const cancelDownload = document.getElementById('btn-jjwxc-download-cancel');
+    if (cancelDownload) {
+        cancelDownload.addEventListener('click', () => {
+            if (window.JjwxcUI) JjwxcUI.cancelDownloadQueue();
+        });
+    }
+    const clearDownload = document.getElementById('btn-jjwxc-download-clear');
+    if (clearDownload) {
+        clearDownload.addEventListener('click', () => {
+            if (window.JjwxcUI) JjwxcUI.clearDownloadQueue();
+        });
+    }
 }
 
 if (document.readyState === 'loading') {

@@ -36,7 +36,6 @@ from src.core import backup as backup_core
 from src.core import get_api
 from src.core.api import LOGIN_REQUIRED_CODES, cap_quality
 from src.core.downloader import MAX_CONCURRENT, DownloadStats, DownloadTask, SongDownloader
-from src.core.jjwxc_download import JjwxcDownloader
 from src.core.library import get_library, track_key
 from src.core.localmusic import (
     get_local_music,
@@ -3295,28 +3294,46 @@ class GuiBridge:
 
     def jjwxc_download(self, novel_id: str = "",
                        single_file: bool = True) -> dict[str, Any]:
-        """下载一本书的免费章节（VIP 章节跳过）。"""
+        """把一本书排进下载队列。
+
+        **不是**同步下载完再返回：一本书就是几十上百个章节请求，同步下
+        的话界面会一直空着，用户既看不到进度也停不掉。方法只负责入队，
+        进度去 ``jjwxc_download_queue()`` 查。
+        """
+        novel = str(novel_id or "").strip()
+        if not novel:
+            return {"success": False, "message": "缺少小说编号"}
         root = self.settings.jjwxc.download_dir or str(
             Path(self._download_dir()) / "JJWXC")
-        downloader = JjwxcDownloader(self.jjwxc.client, root=root)
+        title = ""
+        author = ""
         try:
-            result = downloader.download(novel_id, single_file=single_file)
-        except Exception as exc:  # noqa: BLE001
-            self.logger.warning("晋江下载失败: %s", exc)
-            return {"success": False, "message": str(exc)}
-        if not result.get("ok"):
+            detail = self.jjwxc.detail(novel)
+            title = str(detail.get("title") or "")
+            author = str(detail.get("author") or "")
+        except Exception as exc:  # noqa: BLE001 - 详情拿不到也能下
+            self.logger.info("晋江下载前拿不到详情: %s", exc)
+        result = self.jjwxc.download_queue.enqueue(
+            novel, title=title, author=author, root=root,
+            single_file=bool(single_file))
+        if not result.get("success"):
             return {"success": False, "message": str(result.get("error") or "")}
-        self.jjwxc.record_download(
-            novel_id, str(result.get("path") or ""),
-            chapters=int(result.get("chapters") or 0),
-            meta={"title": str(result.get("title") or ""),
-                  "author": str(result.get("author") or "")})
-        return {
-            "success": True,
-            "path": str(result.get("path") or ""),
-            "chapters": int(result.get("chapters") or 0),
-            "skipped_vip": int(result.get("skipped_vip") or 0),
-        }
+        return {"success": True, "id": result.get("id"),
+                "title": title, "author": author}
+
+    def jjwxc_download_queue(self) -> dict[str, Any]:
+        """下载队列的状态（每个任务下到第几章）。"""
+        return self.jjwxc.download_queue.status()
+
+    def jjwxc_cancel_download_queue(self) -> dict[str, Any]:
+        """停掉整个下载队列，包括正在下的那一本。"""
+        stopped = self.jjwxc.download_queue.cancel()
+        return {"success": True, "stopped": stopped}
+
+    def jjwxc_clear_download_queue(self) -> dict[str, Any]:
+        """清掉已经结束的下载任务。"""
+        removed = self.jjwxc.download_queue.clear()
+        return {"success": True, "removed": removed}
 
     def open_bili_player_window(self, bvid: str = "", page: int = 1,
                                 quality: int = 0) -> dict[str, Any]:

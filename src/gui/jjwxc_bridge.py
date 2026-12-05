@@ -4,6 +4,7 @@ from __future__ import annotations
 from typing import Any
 
 from src.core import jjwxc
+from src.core.jjwxc_download import JjwxcDownloadQueue
 from src.core.jjwxc_store import JjwxcStore
 
 __all__ = ["JjwxcBridge"]
@@ -15,6 +16,19 @@ class JjwxcBridge:
     def __init__(self, store: JjwxcStore | None = None) -> None:
         self.store = store or JjwxcStore()
         self.client = jjwxc.JjwxcClient()
+        # 下载队列：一本书就是几十上百个章节请求，串着下，界面上看得见
+        # 「下到第几章」，也能中途停掉。
+        self.download_queue = JjwxcDownloadQueue(self.client)
+        self.download_queue.set_finish_callback(self._on_download_finished)
+
+    def _on_download_finished(self, task: dict[str, Any]) -> None:
+        """一本书下完了：把下载记录写进本地库。"""
+        self.store.record_download(
+            str(task.get("novel_id") or ""),
+            str(task.get("path") or ""),
+            chapters=int(task.get("chapters") or 0),
+            meta={"title": str(task.get("title") or ""),
+                  "author": str(task.get("author") or "")})
 
     # ---------------------------------------------------------- 搜索
     def search(self, keyword: str, page: int = 1,

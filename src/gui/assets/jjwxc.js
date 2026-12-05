@@ -35,7 +35,11 @@ const jjwxcState = {
     detailLoading: false,
     /** 内嵌阅读器正在读的那一章（存进度要用：小说号 + 章节号）。 */
     reading: null,
-    readerSettings: {}
+    readerSettings: {},
+    /** 下载队列的状态（后端给的：每个任务下到第几章）。 */
+    downloadQueue: { tasks: [] },
+    /** 轮询下载队列的定时器。 */
+    downloadTimer: null
 };
 
 function jjwxcEl(id) {
@@ -370,6 +374,54 @@ function renderJjwxcHistory() {
     });
 }
 
+/** 画下载队列。 */
+function renderJjwxcDownloadQueue() {
+    const box = jjwxcEl('jjwxc-download-queue');
+    const list = jjwxcEl('jjwxc-download-list');
+    if (!box || !list) return;
+    const queue = jjwxcState.downloadQueue || { tasks: [] };
+    const tasks = queue.tasks || [];
+    box.hidden = tasks.length === 0;
+    list.innerHTML = '';
+    tasks.forEach((task) => {
+        const row = document.createElement('div');
+        row.className = 'jjwxc-queue-row';
+        const label = document.createElement('span');
+        label.className = 'jjwxc-queue-label';
+        label.textContent = task.title || task.novel_id || '';
+        row.appendChild(label);
+        const status = document.createElement('span');
+        const state = task.status || 'pending';
+        status.className = 'jjwxc-queue-status is-' + state;
+        status.textContent = jjwxcQueueStatusText(task);
+        row.appendChild(status);
+        list.appendChild(row);
+    });
+}
+
+/** 队列里一行写什么。 */
+function jjwxcQueueStatusText(task) {
+    const status = task.status || 'pending';
+    const total = Number(task.total) || 0;
+    const index = Number(task.index) || 0;
+    if (status === 'done') {
+        return t('jjwxc.download_status_done', {
+            count: Number(task.chapters) || 0,
+            skipped: Number(task.skipped_vip) || 0
+        });
+    }
+    if (status === 'failed') {
+        return t('jjwxc.download_status_failed');
+    }
+    if (status === 'cancelled') {
+        return t('jjwxc.download_status_cancelled');
+    }
+    if (status === 'running' && total > 0) {
+        return t('jjwxc.download_status_running', { index, total });
+    }
+    return t('jjwxc.download_status_pending');
+}
+
 /** 一章在章节表里渲染成一行。 */
 function jjwxcChapterRow(chapter, options) {
     const opts = options || {};
@@ -495,6 +547,8 @@ const JjwxcUI = {
         // 设置每次进来都读一遍：用户在设置面板里改了字号或背景，这一页
         // 立刻就按新的来。
         JjwxcUI.reloadSettings();
+        // 下载可能还在跑（用户切到别的页去了），进来先看一眼队列。
+        JjwxcUI.refreshDownloadQueue();
         if (jjwxcState.tab === 'favorites') loadJjwxcFavorites(true);
         else if (jjwxcState.tab === 'history') loadJjwxcHistory(true);
         else if (!jjwxcState.filters || !Object.keys(jjwxcState.filters).length) {
@@ -591,7 +645,13 @@ const JjwxcUI = {
         }
     },
 
-    /** 下载这本书的免费章节。 */
+    /**
+     * 把这本书排进下载队列。
+     *
+     * 不是「下完再返回」：一本书就是几十上百个章节请求，同步下的话界面
+     * 一直空着，用户既看不到进度也停不掉。排队之后界面一秒问一次队列
+     * 状态（refreshDownloadQueue）。
+     */
     async download() {
         const api = jjwxcApi();
         const detail = jjwxcState.detail;
@@ -600,16 +660,67 @@ const JjwxcUI = {
         try {
             const result = await api.jjwxc_download(detail.novel_id, true);
             if (result && result.success) {
-                jjwxcToast('ok', t('jjwxc.download_done', {
-                    count: result.chapters || 0,
-                    skipped: result.skipped_vip || 0
-                }));
+                jjwxcToast('ok', t('jjwxc.download_queued'));
+                await JjwxcUI.refreshDownloadQueue();
             } else {
                 jjwxcToast('error', (result && result.message)
                     || t('jjwxc.download_failed'));
             }
         } catch (err) {
             jjwxcToast('error', t('jjwxc.download_failed'));
+        }
+    },
+
+    /**
+     * 读一次下载队列并画出来。
+     *
+     * 后台线程在下，界面这边一秒问一次：下到第几章了、跳过几章 VIP、
+     * 有没有失败。队列空了就把定时器停掉。
+     */
+    async refreshDownloadQueue() {
+        const api = jjwxcApi();
+        if (!api || !api.jjwxc_download_queue) return;
+        try {
+            const result = await api.jjwxc_download_queue();
+            if (!result) return;
+            jjwxcState.downloadQueue = result;
+            renderJjwxcDownloadQueue();
+            const busy = (Number(result.pending) || 0) > 0
+                || (Number(result.running) || 0) > 0;
+            if (busy && !jjwxcState.downloadTimer) {
+                jjwxcState.downloadTimer = setInterval(
+                    () => JjwxcUI.refreshDownloadQueue(), 1000);
+            } else if (!busy && jjwxcState.downloadTimer) {
+                clearInterval(jjwxcState.downloadTimer);
+                jjwxcState.downloadTimer = null;
+            }
+        } catch (err) {
+            /* 读不到就留着原来的 */
+        }
+    },
+
+    /** 停掉整个下载队列，包括正在下的那一本。 */
+    async cancelDownloadQueue() {
+        const api = jjwxcApi();
+        if (!api || !api.jjwxc_cancel_download_queue) return;
+        try {
+            await api.jjwxc_cancel_download_queue();
+            jjwxcToast('ok', t('jjwxc.download_cancelled'));
+            await JjwxcUI.refreshDownloadQueue();
+        } catch (err) {
+            jjwxcToast('error', t('jjwxc.download_failed'));
+        }
+    },
+
+    /** 清掉已经结束的下载任务。 */
+    async clearDownloadQueue() {
+        const api = jjwxcApi();
+        if (!api || !api.jjwxc_clear_download_queue) return;
+        try {
+            await api.jjwxc_clear_download_queue();
+            await JjwxcUI.refreshDownloadQueue();
+        } catch (err) {
+            /* 忽略 */
         }
     },
 

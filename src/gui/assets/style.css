@@ -4111,6 +4111,32 @@ overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
     font-size: 12px;
 }
 
+/* 下载队列：跟番剧那个队列一个样子 */
+.jjwxc-queue { display: flex; flex-direction: column; gap: 8px; margin: 10px 0; }
+.jjwxc-queue-head {
+    display: flex; align-items: center; justify-content: space-between;
+    gap: 12px; font-size: 12.5px; color: var(--text-2);
+}
+.jjwxc-queue-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.jjwxc-queue-list { display: flex; flex-direction: column; gap: 5px; }
+.jjwxc-queue-row {
+    display: flex; align-items: center; gap: 12px;
+    padding: 8px 12px; border-radius: 9px;
+    background: var(--panel); border: 1px solid var(--line);
+}
+.jjwxc-queue-label {
+    flex: 1 1 auto; min-width: 0; font-size: 12.5px; color: var(--text);
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.jjwxc-queue-status {
+    flex: 0 0 auto; font-size: 11.5px; font-weight: 600;
+    padding: 2px 8px; border-radius: 99px;
+    background: var(--sunken); color: var(--text-3);
+}
+.jjwxc-queue-status.is-running { background: var(--info-soft, var(--sunken)); color: var(--info); }
+.jjwxc-queue-status.is-done { background: var(--ok-soft, var(--sunken)); color: var(--ok); }
+.jjwxc-queue-status.is-failed { background: var(--danger-soft, var(--sunken)); color: var(--danger); }
+
 /* 书籍详情：跟 Pixiv 的详情面板一样占满整页 */
 .jjwxc-detail {
     position: absolute;
