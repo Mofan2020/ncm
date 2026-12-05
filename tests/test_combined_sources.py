@@ -71,7 +71,7 @@ def test_setting_the_platforms_ticks_exactly_those():
 def test_the_click_handler_toggles_a_platform():
     """Clicking a platform adds it; clicking it again takes it away."""
     body = _block("const value = tab.dataset.value;\n            if (value === 'all')",
-                  "applyCombinedFilters(true);")
+                  "prepareCombinedFilters().then(")
     assert "current.indexOf(value) >= 0" in body
     assert "current.filter((name) => name !== value)" in body
 

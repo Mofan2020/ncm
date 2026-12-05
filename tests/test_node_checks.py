@@ -13,8 +13,10 @@ skips these.  GitHub's runners have it, so CI runs them.
 """
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -41,6 +43,7 @@ CHECKS = (
     ("check-update-progress.mjs", "the update download progress"),
     ("check-jjwxc-reader-window.mjs", "the JJWXC reader window buttons"),
     ("check-settings-form.mjs", "the settings form"),
+    ("check-combined-filters.mjs", "the per-platform filters of the search"),
 )
 
 NODE = shutil.which("node")
@@ -53,12 +56,16 @@ def test_the_node_check_passes(script: str, subject: str) -> None:
     node = NODE or ""
     path = SCRIPTS / script
     assert path.exists(), f"{script} is missing"
+    # 有的检查要问后端要数据（筛选表只有一份），把当前解释器告诉它。
+    env = dict(os.environ)
+    env["NCM_PYTHON"] = sys.executable
     done = subprocess.run(
         [node, str(path)],
         capture_output=True,
         text=True,
         timeout=300,
         cwd=str(ROOT),
+        env=env,
     )
     output = (done.stdout or "") + (done.stderr or "")
     assert done.returncode == 0, f"{script} failed:\n{output}"

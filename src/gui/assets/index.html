@@ -299,34 +299,11 @@
                                 aria-selected="false" data-value="jjwxc"
                                 data-i18n="search.source_jjwxc"></button>
                     </div>
-                    <label class="sr-only" for="aggr-category" data-i18n="search.filter_category"></label>
-                    <select class="filter-select" id="aggr-category">
-                        <option value="all" data-i18n="search.category_all"></option>
-                        <option value="song" data-i18n="search.category_song"></option>
-                        <option value="playlist" data-i18n="search.category_playlist"></option>
-                        <option value="video" data-i18n="search.category_video"></option>
-                        <option value="artist" data-i18n="search.category_artist"></option>
-                        <option value="album" data-i18n="search.category_album"></option>
-                        <option value="user" data-i18n="search.category_user"></option>
-                    </select>
-                    <label class="sr-only" for="aggr-sort" data-i18n="search.filter_sort"></label>
-                    <select class="filter-select" id="aggr-sort">
-                        <option value="relevance" data-i18n="search.sort_relevance"></option>
-                        <option value="plays" data-i18n="search.sort_plays"></option>
-                        <option value="newest" data-i18n="search.sort_newest"></option>
-                        <option value="duration" data-i18n="search.sort_duration"></option>
-                    </select>
-                    <!-- The Bilibili partitions: they only mean something when
-                         the Bilibili source is in the mix. -->
-                    <div class="filter-chips" id="aggr-bili-partitions" hidden></div>
-                    <label class="sr-only" for="aggr-duration" data-i18n="search.filter_duration"></label>
-                    <select class="filter-select" id="aggr-duration">
-                        <option value="all" data-i18n="search.duration_all"></option>
-                        <option value="short" data-i18n="search.duration_short"></option>
-                        <option value="mid" data-i18n="search.duration_mid"></option>
-                        <option value="long" data-i18n="search.duration_long"></option>
-                        <option value="xlong" data-i18n="search.duration_xlong"></option>
-                    </select>
+                    <!-- 每个来源能接受的条件不一样，控件由 app.js 按选中的
+                         来源生成（表在后端 src/core/search_filters.py）。 -->
+                    <div class="filter-row" id="aggr-filters"></div>
+                    <p class="page-hint" id="aggr-filters-hint" hidden
+                       data-i18n="search.filters_need_source"></p>
                 </div>
 
                 <div class="filter-chips" id="aggr-chips" aria-hidden="true">

@@ -3038,6 +3038,10 @@ function showView(name) {
     if (name === 'pixiv' && window.PixivUI) {
         PixivUI.enter();
     }
+    // 聚合搜索的筛选栏是按来源现生成的：第一次进来先把表拉好再画。
+    if (name === 'search') {
+        prepareCombinedFilters().then(() => renderCombinedFilterBar());
+    }
     if (name === 'bangumi') {
         // 播放器在详情面板里，切走就停掉。
         closeBangumiPlayer();
@@ -8506,11 +8510,14 @@ const COMBINED_SOURCES = ['netease', 'bilibili', 'bangumi', 'pixiv', 'jjwxc'];
 const combined = {
     keyword: '',
     sources: COMBINED_SOURCES.slice(),
-    category: 'all',
-    sort: 'relevance',
-    duration: 'all',
-    // The Bilibili partition (its rid) that the search is narrowed down to.
-    partition: 0,
+    /** 当前选中的来源（名字）。'all' 表示没有单独挑一个。 */
+    source: 'all',
+    /** 每个来源能接受哪些条件，来自后端（启动时拉一次）。 */
+    filterSchema: null,
+    /** 每个来源在界面上的名字（i18n 键）。 */
+    filterLabels: {},
+    /** 用户给每个来源选的值：{source: {key: value}}。 */
+    filterValues: {},
     rows: [],
     neteaseOffset: 0,
     biliPage: 1,
@@ -8535,56 +8542,6 @@ const combined = {
     requestId: 0
 };
 
-/**
- * The Bilibili partitions as a filter of the search.
- *
- * The Bilibili half of the search can be narrowed down to one partition,
- * the same way the Bilibili section itself works.  The row only shows up
- * when the Bilibili source is in the mix -- filtering NetEase by a
- * Bilibili partition would make no sense.
- */
-async function renderCombinedPartitions() {
-    const row = document.getElementById('aggr-bili-partitions');
-    if (!row) return;
-    if (combined.source === 'netease') {
-        row.hidden = true;
-        row.innerHTML = '';
-        return;
-    }
-    row.hidden = false;
-    await loadBiliPartitions();
-    row.innerHTML = '';
-    const hot = document.createElement('button');
-    hot.className = 'chip' + (combined.partition ? '' : ' is-active');
-    hot.type = 'button';
-    hot.textContent = t('bili.chip_trending');
-    hot.setAttribute('aria-pressed', combined.partition ? 'false' : 'true');
-    hot.addEventListener('click', () => {
-        combined.partition = 0;
-        // runCombinedSearch() and not renderCombinedSearch(): the latter
-        // needs the keyword handed to it, and without one it empties the
-        // search instead of narrowing it down.
-        runCombinedSearch();
-    });
-    row.appendChild(hot);
-    (biliSection.partitions || []).forEach((partition) => {
-        if (!partition || !partition.rid) return;
-        const key = BILI_CHIP_KEYS[partition.key];
-        const label = key ? t(key) : (partition.name || String(partition.rid));
-        const chip = document.createElement('button');
-        chip.className = 'chip' + (Number(combined.partition) === Number(partition.rid)
-            ? ' is-active' : '');
-        chip.type = 'button';
-        chip.textContent = label;
-        chip.setAttribute('aria-pressed',
-            Number(combined.partition) === Number(partition.rid) ? 'true' : 'false');
-        chip.addEventListener('click', () => {
-            combined.partition = partition.rid;
-            runCombinedSearch();
-        });
-        row.appendChild(chip);
-    });
-}
 
 /** The Bilibili section: the partition that is open and what it holds. */
 const biliSection = {
@@ -8901,18 +8858,162 @@ function backToHome() {
 
 /* -------------------------------------------------------- combined search */
 
-/** The four filters, read from the form. */
+/**
+ * 聚合搜索的筛选：每个来源各有一套。
+ *
+ * 表来自后端（``src/core/search_filters.py``），界面只负责按当前选中的来源
+ * 把它画成控件。以前是一条筛选栏套所有来源：什么「时长」「排序」「分类」
+ * 一起摆着，可大多数来源根本不认这些参数，选了也不会变。
+ */
 function combinedFilters() {
-    const category = document.getElementById('aggr-category');
-    const sort = document.getElementById('aggr-sort');
-    const duration = document.getElementById('aggr-duration');
     return {
         sources: combinedSources(),
-        category: category ? category.value : 'all',
-        sort: sort ? sort.value : 'relevance',
-        duration: duration ? duration.value : 'all',
-        partition: combined.partition || 0
+        values: combined.filterValues || {}
     };
+}
+
+/** 当前选中的来源（只有一个时才有来源专属的筛选）。 */
+function combinedActiveSource() {
+    const sources = combined.sources || [];
+    return sources.length === 1 ? sources[0] : 'all';
+}
+
+/** 某个来源的筛选值，缺的用默认值补。 */
+function combinedFilterValue(source, key) {
+    const schema = combined.filterSchema || {};
+    const entry = (schema[source] || []).find((f) => f.key === key);
+    const fallback = entry ? entry.default : '';
+    const stored = (combined.filterValues[source] || {})[key];
+    return stored === undefined ? fallback : stored;
+}
+
+/** 当前来源的筛选条件表（「全部」时是空的）。 */
+function combinedCurrentFilters() {
+    const source = combinedActiveSource();
+    if (source === 'all') return [];
+    return (combined.filterSchema || {})[source] || [];
+}
+
+/** 拉一次筛选表（只在启动时拉一次）。 */
+async function loadCombinedFilterSchema() {
+    if (combined.filterSchema) return;
+    if (!bridgeHas('combined_search_filters')) return;
+    try {
+        const result = await state.api.combined_search_filters();
+        const schema = {};
+        (result && result.sources || []).forEach((entry) => {
+            schema[entry.source] = entry.filters || [];
+        });
+        combined.filterSchema = schema;
+        combined.filterLabels = {};
+        (result && result.sources || []).forEach((entry) => {
+            combined.filterLabels[entry.source] = entry.label_key || '';
+        });
+    } catch (err) {
+        /* 拉不到就没有筛选，搜索照常能用 */
+    }
+}
+
+/**
+ * 把筛选要用到的东西准备好：表本身，还有两个「选项现问后端」的来源
+ * （B站分区、晋江标签）。站上的清单会变，写死就会越用越旧。
+ */
+async function prepareCombinedFilters() {
+    await loadCombinedFilterSchema();
+    if (bridgeHas('get_bilibili_partitions')) {
+        await loadBiliPartitions();
+    }
+    if (bridgeHas('jjwxc_tags') && !(jjwxcState.tags || []).length) {
+        try {
+            const result = await state.api.jjwxc_tags();
+            jjwxcState.tags = (result && result.tags) || [];
+        } catch (err) {
+            /* 标签拿不到就不出这一个条件 */
+        }
+    }
+}
+
+/**
+ * 画当前来源的筛选控件。
+ *
+ * 「全部」时不出控件：五个平台的条件互不相同，硬凑一套就会出现
+ * 「这个下拉只对其中一个平台有用」的情况——那正是要改掉的东西。
+ */
+function renderCombinedFilterBar() {
+    const row = document.getElementById('aggr-filters');
+    const hint = document.getElementById('aggr-filters-hint');
+    if (!row) return;
+    const source = combinedActiveSource();
+    row.innerHTML = '';
+    if (hint) hint.hidden = source !== 'all';
+    if (source === 'all') return;
+    combinedCurrentFilters().forEach((filter) => {
+        const wrap = document.createElement('label');
+        wrap.className = 'filter-field';
+        const caption = document.createElement('span');
+        caption.className = 'filter-caption';
+        caption.textContent = t(filter.label_key);
+        wrap.appendChild(caption);
+        const select = document.createElement('select');
+        select.className = 'filter-select';
+        select.dataset.source = source;
+        select.dataset.key = filter.key;
+        if (filter.hint_key) select.title = t(filter.hint_key);
+        const options = combinedFilterOptions(source, filter);
+        const current = combinedFilterValue(source, filter.key);
+        options.forEach((option) => {
+            const item = document.createElement('option');
+            item.value = option.value;
+            item.textContent = option.label;
+            if (option.value === current) item.selected = true;
+            select.appendChild(item);
+        });
+        // 真 DOM 里设 selected 就够，但把 value 也钉上：读值的地方读的是
+        // select.value，两边对齐了才不会出现「选项亮着、发出去的是空值」。
+        select.value = current;
+        select.addEventListener('change', () => applyCombinedFilters(true));
+        wrap.appendChild(select);
+        row.appendChild(wrap);
+    });
+}
+
+/**
+ * 一个筛选下拉里有哪些选项。
+ *
+ * 静态选项在表里；分区和晋江标签是现问后端的（站上的清单会变，写死就会
+ * 越用越旧）。
+ */
+function combinedFilterOptions(source, filter) {
+    const staticOptions = (filter.options || []).map((option) => ({
+        value: String(option.value),
+        label: t(option.label_key)
+    }));
+    if (filter.options_from === 'bilibili_partitions') {
+        const extra = (biliSection.partitions || []).map((partition) => ({
+            value: String(partition.rid),
+            label: partition.name || String(partition.rid)
+        }));
+        return staticOptions.concat(extra);
+    }
+    if (filter.options_from === 'jjwxc_tags') {
+        const extra = (jjwxcState.tags || []).map((tag) => ({
+            value: String(tag.id || tag.value || ''),
+            label: tag.name || ''
+        })).filter((option) => option.value);
+        return staticOptions.concat(extra);
+    }
+    return staticOptions;
+}
+
+/** 从控件上读回筛选值。 */
+function readCombinedFilterValues() {
+    const source = combinedActiveSource();
+    if (source === 'all') return;
+    const values = combined.filterValues[source] || {};
+    document.querySelectorAll('#aggr-filters select[data-key]').forEach((select) => {
+        values[select.dataset.key] = select.value;
+    });
+    combined.filterValues[source] = values;
 }
 
 /** The platforms the search looks at: the ticked ones, all of them if none is. */
@@ -8966,44 +9067,42 @@ function combinedSourceLabel() {
     return t('search.source_all');
 }
 
-function combinedCategoryLabel() {
-    if (combined.category === 'song') return t('search.category_song');
-    if (combined.category === 'playlist') return t('search.category_playlist');
-    if (combined.category === 'video') return t('search.category_video');
-    if (combined.category === 'artist') return t('search.category_artist');
-    if (combined.category === 'album') return t('search.category_album');
-    if (combined.category === 'user') return t('search.category_user');
-    return t('search.category_all');
-}
-
-function combinedSortLabel() {
-    if (combined.sort === 'plays') return t('search.sort_plays');
-    if (combined.sort === 'newest') return t('search.sort_newest');
-    if (combined.sort === 'duration') return t('search.sort_duration');
-    return t('search.sort_relevance');
-}
-
-function combinedDurationLabel() {
-    if (combined.duration === 'short') return t('search.duration_short');
-    if (combined.duration === 'mid') return t('search.duration_mid');
-    if (combined.duration === 'long') return t('search.duration_long');
-    if (combined.duration === 'xlong') return t('search.duration_xlong');
-    return t('search.duration_all');
-}
-
-/** Mark the filters that are not on their default value. */
-function updateFilterSelects() {
-    // The source is a segmented control: its active button already shows
-    // that a filter is on, so only the three selects need the accent.
-    const marks = [
-        ['aggr-category', combined.category !== 'all'],
-        ['aggr-sort', combined.sort !== 'relevance'],
-        ['aggr-duration', combined.duration !== 'all']
-    ];
-    marks.forEach((mark) => {
-        const el = document.getElementById(mark[0]);
-        if (el) el.classList.toggle('is-set', mark[1]);
+/**
+ * 晋江这一路的筛选参数。
+ *
+ * 八个条件是 0/1/2 这种整数，后端按整数比较（0 是「不限」，不能被当成
+ * 「没填」丢掉）；标签 ``bq`` 只在选了具体标签时才发。
+ */
+function combinedJjwxcFilters() {
+    const out = {};
+    combinedCurrentFilters().forEach((filter) => {
+        const value = combinedFilterValue('jjwxc', filter.key);
+        if (filter.key === 'bq') {
+            if (value && String(value) !== '0') out.bq = String(value);
+            return;
+        }
+        const number = Number(value);
+        out[filter.key] = Number.isFinite(number) ? number : value;
     });
+    return out;
+}
+
+/** 一个筛选值在界面上的名字。 */
+function combinedFilterOptionLabel(filter, value) {
+    const option = (filter.options || []).find(
+        (item) => String(item.value) === String(value));
+    if (option) return t(option.label_key);
+    if (filter.options_from === 'bilibili_partitions') {
+        const partition = (biliSection.partitions || []).find(
+            (item) => String(item.rid) === String(value));
+        if (partition) return partition.name || String(value);
+    }
+    if (filter.options_from === 'jjwxc_tags') {
+        const tag = (jjwxcState.tags || []).find(
+            (item) => String(item.id || item.value) === String(value));
+        if (tag) return tag.name || String(value);
+    }
+    return String(value);
 }
 
 /**
@@ -9043,28 +9142,26 @@ function updateFilterChips() {
     row.innerHTML = '';
     if (label) row.appendChild(label);
     const entries = [];
-    if (combined.source !== 'all') {
+    const source = combinedActiveSource();
+    if (source !== 'all') {
         entries.push({
             label: combinedSourceLabel(),
             reset: () => { setFilterValue('aggr-source', 'all'); applyCombinedFilters(true); }
         });
-    }
-    if (combined.category !== 'all') {
-        entries.push({
-            label: combinedCategoryLabel(),
-            reset: () => { setFilterValue('aggr-category', 'all'); applyCombinedFilters(false); }
-        });
-    }
-    if (combined.sort !== 'relevance') {
-        entries.push({
-            label: combinedSortLabel(),
-            reset: () => { setFilterValue('aggr-sort', 'relevance'); applyCombinedFilters(false); }
-        });
-    }
-    if (combined.duration !== 'all') {
-        entries.push({
-            label: combinedDurationLabel(),
-            reset: () => { setFilterValue('aggr-duration', 'all'); applyCombinedFilters(false); }
+        // 当前来源的每一个「不是默认值」的条件各占一个 chip。
+        combinedCurrentFilters().forEach((filter) => {
+            const value = combinedFilterValue(source, filter.key);
+            if (String(value) === String(filter.default)) return;
+            entries.push({
+                label: t(filter.label_key) + ': '
+                    + combinedFilterOptionLabel(filter, value),
+                reset: () => {
+                    const values = combined.filterValues[source] || {};
+                    values[filter.key] = filter.default;
+                    combined.filterValues[source] = values;
+                    applyCombinedFilters(true);
+                }
+            });
         });
     }
     entries.forEach((entry) => {
@@ -9096,34 +9193,20 @@ function updateFilterChips() {
 /** Put every filter back to its default. */
 function clearCombinedFilters() {
     setFilterValue('aggr-source', 'all');
-    setFilterValue('aggr-category', 'all');
-    setFilterValue('aggr-sort', 'relevance');
-    setFilterValue('aggr-duration', 'all');
-    combined.partition = 0;
+    combined.filterValues = {};
     applyCombinedFilters(true);
-}
-
-/** The Bilibili sort order that matches the chosen sort. */
-function biliOrderFor(sort) {
-    if (sort === 'plays') return 'play';
-    if (sort === 'newest') return 'date';
-    return 'default';
 }
 
 /**
  * Read the filters and render what they allow.
  *
- * The source and the sort decide which rows are asked for: the sort is a
- * request parameter of the Bilibili search.  The category and the length
- * work on the rows that are already loaded, so they cost no request.
+ * 来源变了要重画筛选栏（每个来源的条件不一样），值变了要重新请求。网易云
+ * 的「类型」是客户端筛选：它只是在已经拿到的结果里挑，不用再问一次。
  */
 function applyCombinedFilters(needsRefetch) {
-    const filters = combinedFilters();
-    combined.sources = filters.sources;
-    combined.category = filters.category;
-    combined.sort = filters.sort;
-    combined.duration = filters.duration;
-    updateFilterSelects();
+    combined.sources = combinedSources();
+    readCombinedFilterValues();
+    renderCombinedFilterBar();
     updateFilterChips();
     if (needsRefetch) {
         renderCombinedSearch(combined.keyword, combinedFilters());
@@ -9501,27 +9584,20 @@ const COMBINED_MAX_ROWS = 200;
  * source and then alternated.
  */
 function combinedVisibleRows() {
-    const category = combined.category;
-    const duration = combined.duration;
+    // 网易云的「类型」是客户端筛选：它的搜索一次把所有类型都拿回来，这里
+    // 按 kind 挑。别的来源的类型/分区是请求参数，走各自的后端分支。
+    const kind = combinedFilterValue('netease', 'kind');
     const rows = combined.rows.filter((row) => {
-        if (category === 'song' && row.kind !== 'song') return false;
-        if (category === 'playlist' && row.kind !== 'playlist') return false;
-        if (category === 'video' && row.kind !== 'video') return false;
-        if (category === 'artist' && row.kind !== 'artist') return false;
-        if (category === 'album' && row.kind !== 'album') return false;
-        if (category === 'user' && row.kind !== 'user') return false;
-        // 番剧/影视只在「全部」里出现：挑了「歌曲」「视频」这些类别还塞进来
-        // 就变成了不受筛选影响的东西。
-        if (row.kind === 'pgc' && category !== 'all') return false;
-        return combinedMatchesDuration(row, duration);
+        if (row.source === 'netease' && kind !== 'all' && row.kind !== kind) {
+            return false;
+        }
+        return true;
     });
+    // 顺序就是各来源自己给的顺序：排序已经是它们各自的请求参数了。
     const netease = rows.filter((row) => row.source === 'netease');
     const bili = rows.filter((row) => row.source === 'bilibili');
     const pixiv = rows.filter((row) => row.source === 'pixiv');
     const jjwxc = rows.filter((row) => row.source === 'jjwxc');
-    sortCombinedRows(netease);
-    sortCombinedRows(bili);
-    sortCombinedRows(pixiv);
     const merged = [];
     const count = Math.max(netease.length, bili.length, pixiv.length,
         jjwxc.length);
@@ -9532,20 +9608,6 @@ function combinedVisibleRows() {
         if (jjwxc[i]) merged.push(jjwxc[i]);
     }
     return merged.slice(0, COMBINED_MAX_ROWS);
-}
-
-/** Sort the rows of one source. */
-function sortCombinedRows(rows) {
-    if (combined.sort === 'plays') {
-        rows.sort((a, b) => b.plays - a.plays);
-    } else if (combined.sort === 'duration') {
-        rows.sort((a, b) => b.durationMs - a.durationMs);
-    } else if (combined.sort === 'newest') {
-        // Only the Bilibili payload carries a publish time; the NetEase rows
-        // keep the order the source returned them in.
-        rows.sort((a, b) => (Number(b.track && b.track.publish_time) || 0)
-            - (Number(a.track && a.track.publish_time) || 0));
-    }
 }
 
 /** The "找到 N 条" line. */
@@ -9622,8 +9684,7 @@ function updateCombinedState(rows) {
     }
     box.appendChild(buildStateBlock('list', t('search.empty_title'),
         t('search.empty_hint'),
-        combined.source !== 'all' || combined.category !== 'all'
-            || combined.duration !== 'all' ? t('search.clear_filters') : '',
+        combinedActiveSource() !== 'all' ? t('search.clear_filters') : '',
         () => { clearCombinedFilters(); }));
 }
 
@@ -9643,7 +9704,8 @@ async function loadCombinedJjwxc(requestId) {
             combined.jjwxcDone = true;
             return;
         }
-        const result = await state.api.jjwxc_search(combined.keyword, 1, {});
+        const result = await state.api.jjwxc_search(
+            combined.keyword, 1, combinedJjwxcFilters());
         if (requestId !== combined.requestId) return;
         if (!result || result.error) {
             combined.jjwxcError = (result && (result.error || result.message))
@@ -9687,7 +9749,10 @@ async function loadCombinedPixiv(requestId) {
             combined.pixivDone = true;
             return;
         }
-        const result = await state.api.pixiv_search(combined.keyword, 1);
+        const order = combinedFilterValue('pixiv', 'order') || 'date_d';
+        const kind = combinedFilterValue('pixiv', 'kind') || 'artworks';
+        const result = await state.api.pixiv_search(combined.keyword, 1,
+            order, kind);
         if (requestId !== combined.requestId) return;
         if (!result || result.success === false || result.error) {
             combined.pixivError = (result && (result.error || result.message))
@@ -9860,7 +9925,10 @@ async function loadCombinedBangumi(requestId) {
             combined.bangumiDone = true;
             return;
         }
-        const result = await state.api.search_bangumi(combined.keyword, 20);
+        const subjectType = Number(
+            combinedFilterValue('bangumi', 'subject_type')) || 2;
+        const result = await state.api.search_bangumi(
+            combined.keyword, 20, subjectType);
         if (requestId !== combined.requestId) return;
         const items = Array.isArray(result) ? result : ((result && result.items) || []);
         items.forEach((subject) => combined.rows.push(bangumiSubjectRow(subject)));
@@ -9915,12 +9983,11 @@ async function loadCombinedBili(requestId) {
             combined.biliDone = true;
             return;
         }
-        // The partition narrows the Bilibili half of the search down; 0
-        // means "every partition", which is what the interface calls the
-        // hot list.
-        const partition = combined.partition ? String(combined.partition) : 'all';
+        // 分区和排序都是这一路自己的条件（「全部」= 不分区）。
+        const partition = combinedFilterValue('bilibili', 'partition') || 'all';
+        const order = combinedFilterValue('bilibili', 'order') || 'default';
         const result = await state.api.search_bilibili_tracks(
-            combined.keyword, partition, biliOrderFor(combined.sort), combined.biliPage, 20);
+            combined.keyword, partition, order, combined.biliPage, 20);
         if (requestId !== combined.requestId) return;
         if (!result || !result.success) {
             combined.biliError = bridgeFailure(result, 'error.network');
@@ -10029,11 +10096,10 @@ async function loadCombinedPage() {
 async function renderCombinedSearch(keyword, filters) {
     const text = (keyword || '').trim();
     const options = filters || combinedFilters();
-    combined.source = options.source;
-    combined.category = options.category;
-    combined.sort = options.sort;
-    combined.duration = options.duration;
-    combined.partition = Number(options.partition) || 0;
+    // 来源和每个来源自己的筛选值：值已经在 combined.filterValues 里了，
+    // 这里只要记住当前是哪几路来源。
+    combined.sources = options.sources || combinedSources();
+    combined.source = combinedActiveSource();
     // An empty call must not throw away the keyword that is already in
     // the box: the search is still there, it just was not asked for again.
     combined.keyword = text || combined.keyword;
@@ -10075,9 +10141,8 @@ async function renderCombinedSearch(keyword, filters) {
     } else if (combined.source !== 'all') {
         combined.jjwxcDone = true;
     }
-    updateFilterSelects();
+    renderCombinedFilterBar();
     updateFilterChips();
-    await renderCombinedPartitions();
     if (!text) {
         combined.loading = false;
         renderCombinedRows();
@@ -14229,21 +14294,25 @@ function bindSectionEvents() {
                     : current.concat([value]);
                 setCombinedSources(next);
             }
-            // The platforms decide which sources are asked, so they need a
-            // new request; the other filters work on the rows already on screen.
-            applyCombinedFilters(true);
+            // 换了来源，这一栏的条件就整套换掉了：先把表准备好再画。
+            prepareCombinedFilters().then(() => applyCombinedFilters(true));
         });
     }
 
-    ['aggr-category', 'aggr-sort', 'aggr-duration'].forEach((id) => {
-        const el = document.getElementById(id);
-        if (!el) return;
-        el.addEventListener('change', () => {
-            // The sort is a request parameter of the Bilibili search, the
-            // category and the length are applied to the loaded rows.
-            applyCombinedFilters(id === 'aggr-sort');
+    // 筛选控件是按当前来源现生成的（每个来源一套），所以事件挂在容器上，
+    // 靠事件委托收，免得每画一次就要重新绑定。
+    const filterRow = document.getElementById('aggr-filters');
+    if (filterRow) {
+        filterRow.addEventListener('change', (event) => {
+            const select = event.target.closest('select[data-key]');
+            if (!select) return;
+            // 网易云的「类型」是在已经拿到的结果里挑，不用再问一次；别的
+            // 来源的条件都是请求参数，得重新搜。
+            const source = select.dataset.source;
+            const clientSide = source === 'netease';
+            applyCombinedFilters(!clientSide);
         });
-    });
+    }
 
     const more = document.getElementById('btn-aggr-more');
     if (more) more.addEventListener('click', () => loadCombinedPage());

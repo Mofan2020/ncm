@@ -33,7 +33,7 @@ import webview
 from src.auth import LoginStatus, get_login_manager
 from src.config import PLAY_MODES, default_download_dir, get_settings
 from src.core import backup as backup_core
-from src.core import get_api
+from src.core import get_api, search_filters
 from src.core.api import LOGIN_REQUIRED_CODES, cap_quality
 from src.core.downloader import MAX_CONCURRENT, DownloadStats, DownloadTask, SongDownloader
 from src.core.library import get_library, track_key
@@ -2396,6 +2396,14 @@ class GuiBridge:
         if suggestions is None:
             return {"success": False, "error_key": "error.network", "suggestions": []}
         return {"success": True, "suggestions": suggestions}
+
+    def combined_search_filters(self) -> dict[str, Any]:
+        """聚合搜索的筛选表：每个来源各有一套条件。
+
+        以前是一条筛选栏套所有来源，那些控件对大多数来源并不成立。现在
+        界面按选中的来源画，值只发给支持它的那一个。
+        """
+        return search_filters.describe()
 
     def search_multi(self, keyword: str, limit: int = 30, offset: int = 0) -> dict[str, Any]:
         """Search multiple types: songs, playlists, artists, albums, mvs, users, lyrics."""

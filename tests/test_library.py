@@ -144,7 +144,7 @@ def test_writes_are_atomic_and_debounced(isolated_home):
     assert json.loads(library.path.read_text(encoding="utf-8"))["play_counts"]["online:1"] == 3
 
 
-def test_play_counts_are_capped(monkeypatch):
+def test_play_counts_are_capped(isolated_home, monkeypatch):
     """The counted set stays bounded, and the loudest tracks keep their numbers."""
     import src.core.library as module
 
@@ -161,7 +161,7 @@ def test_play_counts_are_capped(monkeypatch):
     assert counts["online:loud"] == 5                # the most played survives
 
 
-def test_a_just_played_track_keeps_its_counter(monkeypatch):
+def test_a_just_played_track_keeps_its_counter(isolated_home, monkeypatch):
     """A new track must not lose its count the moment it is counted."""
     import src.core.library as module
 
