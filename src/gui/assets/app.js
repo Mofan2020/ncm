@@ -701,7 +701,7 @@ async function checkForUpdates(force) {
     const open = document.getElementById('btn-update-open');
     if (title) {
         // `latest` 是原样的 tag（带 v），而文案里已经有一个 v 了——用
-        // `version`（去掉前缀的）才不会拼成 "vv3.34.0"。
+        // `version`（去掉前缀的）才不会拼成两个 v。
         title.textContent = t('update.available').replace('{version}',
             result.version || '');
     }
