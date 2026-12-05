@@ -65,6 +65,9 @@ bundle can never reach a release.
 | `src/core/library.py` | `Library` — play counts, favourites, recent list, resume session (`library.json`) |
 | `src/core/localmusic.py` | `LocalMusicLibrary` — folder scan, dependency-free tag/lyrics/art parsing, index cache |
 | `src/core/downloader.py` | `SongDownloader` — thread pool (≤3), `.part` + atomic move, pause/cancel |
+| `src/core/jjwxc.py` | `JjwxcClient` — JJWXC (晋江文学城) public endpoints: search with filters, book details, chapter list, chapter text |
+| `src/core/jjwxc_store.py` | Local JJWXC favourites, reading history, progress, downloads (`jjwxc.json`) |
+| `src/core/jjwxc_download.py` | Downloads a book's free chapters as TXT (VIP chapters are skipped) |
 | `src/core/backup.py` | `.ncmbk` export/import of the account data of both services |
 | `src/auth/login.py` | `LoginManager` — NetEase QR / phone captcha / cookie import |
 | `src/auth/bili_login.py` | `BiliSession` — the remembered Bilibili cookie (`bilibili.json`) |
@@ -73,7 +76,7 @@ bundle can never reach a release.
 | `src/gui/bridge.py` | `GuiBridge` — every JS-callable method (returns JSON-safe data) |
 | `src/gui/bilibili_bridge.py` | `BilibiliBridge` — translates the Bilibili client for the frontend |
 | `src/gui/theme.py` | Native window chrome: macOS `NSAppearance`, Windows dark title bar |
-| `src/gui/assets/` | `index.html` (markup + no-flash theme bootstrap), `style.css`, `app.js`, `bili-player.js`, `bili-player.html` + `bili-player-window.js` (the Bilibili player window) |
+| `src/gui/assets/` | `index.html` (markup + no-flash theme bootstrap), `style.css`, `app.js`, `bili-player.js`, `bili-player.html` + `bili-player-window.js` (the Bilibili player window), `jjwxc.js` + `jjwxc-reader.js` + `jjwxc-reader-window.js` + `jjwxc-reader.html` + `jjwxc-reader.css` (the JJWXC novel page and its reader window) |
 | `tests/` | pytest suite: crypto, api, downloader, settings, i18n, theme, bridge, live, library, localmusic, mediaserver, lyrics, player bridge (`tests/audio_fixtures.py` synthesises real MP3/FLAC bytes) |
 | `scripts/check-player-js.mjs` | Statistical checks for the frontend queue logic (node, run manually) |
 
@@ -335,6 +338,53 @@ Rules:
   imports; a file with it imports the Bilibili part only when a Bilibili account is
   signed in, and says so when it skips it. Every valid part is imported, nothing is
   refused because another part is missing.
+
+---
+
+## JJWXC (晋江文学城) endpoint map
+
+Full reference: `docs/notes.md`. **No account, no login** — only public free
+content; a VIP chapter cannot be read without signing in, and the UI says so
+instead of pretending otherwise.
+
+| Need | Endpoint | Notes |
+|------|----------|-------|
+| Search + filters | `www.jjwxc.net/bookbase.php` | GB18030; `searchkeywords` is the GBK-encoded keyword |
+| Book details + chapter list | `www.jjwxc.net/onebook.php?novelid=` | the chapter rows are `<tr itemprop="chapter">` |
+| Chapter text | `app.jjwxc.org/androidapi/chapterContent` | JSON; a VIP chapter answers `code=1004` with no text |
+| Tag list | `www.jjwxc.net/lib/getattrib.php` | 279 tags, fetched so the list cannot drift from the site |
+
+**Three things that are easy to get wrong:**
+
+- **`search.php` ignores every filter.** `xx` from 言情 to 纯爱 returns the very
+  same rows. `bookbase.php` is the page that honours them.
+- **The keyword is GB18030, not UTF-8.** The whole site is gb18030; sending
+  UTF-8 searches for something unrelated.
+- **Never send `m_p` to `bookbase.php`.** It is an internal marker: with it the
+  keyword search collapses to "titles that contain the keyword exactly" among
+  new works, and the book you meant is not in the results.
+
+**Filters** (all verified to change the result): `fw` (scope), `yc`
+(originality), `xx` (orientation), `mainview` (point of view), `sd` (era), `lx`
+(genre), `isfinish` (status), `sortType` (order). The option table lives in
+`SEARCH_FILTERS`; the UI's dropdowns are generated from it.
+
+**Every filter defaults to 0 ("unlimited"), never to the first real option.**
+JJWXC's own page initialises its dropdowns to 1 (romance, male lead, modern
+time …), but that 1 is a *filter*, not "everything": sending `xx=1` returns
+romance only and `mainview=1` returns male-lead point of view only (measured:
+searching one keyword gives 126 pages unrestricted, 4 pages of romance with
+every filter set to 1, and **nothing at all** with `xx=2&mainview=1`). The
+value 0 also has to survive the conversion to an int — `chosen.get(k) or
+default` turns 0 into the default and the filter silently narrows again.
+
+**Book details are read from the schema.org attributes**, not from the Chinese
+labels: `genre`, `updataStatus`, `wordCount`, `collectedCount`, `reviewCount`,
+`scoreCount`, `author`. The protagonist, the supporting cast and the tags are in
+the `meta Keywords` tag.
+
+**A free chapter has `href`, a VIP chapter has only `rel` plus a `[VIP]` mark.**
+Both kinds have to be recognised: the VIP one carries the `chapterid` too.
 
 ---
 

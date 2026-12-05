@@ -700,7 +700,10 @@ async function checkForUpdates(force) {
     const hint = document.getElementById('update-notice-hint');
     const open = document.getElementById('btn-update-open');
     if (title) {
-        title.textContent = t('update.available').replace('{version}', result.latest || '');
+        // `latest` 是原样的 tag（带 v），而文案里已经有一个 v 了——用
+        // `version`（去掉前缀的）才不会拼成 "vv3.34.0"。
+        title.textContent = t('update.available').replace('{version}',
+            result.version || '');
     }
     if (hint) {
         hint.textContent = t('update.hint').replace('{current}', result.current || '');
@@ -805,6 +808,7 @@ function fillSettingsForm() {
     const s = state.settings;
     if (!s) return;
     fillBangumiSettings(s.bangumi);
+    fillJjwxcSettings(s.jjwxc);
     setValue('quality-select', s.download.quality);
     setChecked('hires-toggle', s.download.hires_enabled);
     setValue('concurrent-select', String(s.download.max_concurrent));
@@ -1203,9 +1207,20 @@ async function saveSettings() {
             page_size: Math.max(12, Math.min(96, parseInt(
                 (document.getElementById('pixiv-page-size') || {}).value, 10) || 48)),
         },
+        jjwxc: {
+            reader_window: !!((document.getElementById('jjwxc-reader-window') || {}).checked),
+            reader_font_size: Math.max(12, Math.min(32, parseInt(
+                (document.getElementById('jjwxc-reader-font-size') || {}).value, 10) || 18)),
+            reader_background: (document.getElementById('jjwxc-reader-background') || {}).value || 'system',
+            reader_line_height: Math.max(1.2, Math.min(2.6,
+                (parseInt((document.getElementById('jjwxc-reader-line-height') || {}).value, 10) || 19) / 10)),
+            reader_font_family: (document.getElementById('jjwxc-reader-font-family') || {}).value || '',
+            show_vip_chapters: !!((document.getElementById('jjwxc-show-vip-chapters') || {}).checked),
+            download_dir: (document.getElementById('jjwxc-download-dir') || {}).value || '',
+        },
     };
 
-    for (const category of ['download', 'playback', 'ui', 'auth', 'bili', 'bangumi', 'pixiv']) {
+    for (const category of ['download', 'playback', 'ui', 'auth', 'bili', 'bangumi', 'pixiv', 'jjwxc']) {
         const result = await state.api.update_settings(category, payload[category]);
         if (result && result.success) state.settings = result.settings;
     }
@@ -1300,7 +1315,14 @@ function renderUpdateProgress(payload) {
  */
 function onAppUpdateProgress(payload) {
     if (appUpdate.stage !== 'downloading') appUpdate.stage = 'downloading';
-    renderUpdateProgress(payload);
+    renderAppUpdate(payload);
+}
+
+/** 当阅读器窗口开不了时，前端回调：直接在主窗口里读。 */
+function onJjwxcReaderFallback(payload) {
+    if (payload && payload.url) {
+        JjwxcUI.readInline(payload.novel, payload.chapter);
+    }
 }
 
 /** Ask GitHub whether a newer release exists. */
@@ -3019,6 +3041,10 @@ function showView(name) {
         if (bangumiState.tab === 'favorites') loadBangumiFavorites(true);
         else if (bangumiState.tab === 'history') loadBangumiHistory(true);
     }
+    // 晋江页自己管自己的三个标签：切回来时把它当前那一页刷新一遍。
+    if (name === 'jjwxc' && window.JjwxcUI) {
+        JjwxcUI.enter();
+    }
 }
 
 /**
@@ -3032,6 +3058,7 @@ function currentSection(name) {
     if (name === 'bili' || name === 'bili-download') return 'bili';
     if (name === 'bangumi') return 'bangumi';
     if (name === 'pixiv') return 'pixiv';
+    if (name === 'jjwxc') return 'jjwxc';
     if (name === 'home' || name === 'search') return name === 'search' ? 'search' : 'home';
     return 'netease';
 }
@@ -8465,7 +8492,7 @@ const BILI_CHIP_KEYS = {
 
 /** The combined search: what is loaded, and what the filters say. */
 //: 聚合搜索能看的平台。「全部」是它们加起来。
-const COMBINED_SOURCES = ['netease', 'bilibili', 'bangumi', 'pixiv'];
+const COMBINED_SOURCES = ['netease', 'bilibili', 'bangumi', 'pixiv', 'jjwxc'];
 
 const combined = {
     keyword: '',
@@ -8487,11 +8514,14 @@ const combined = {
     pixivDone: false,
     // 番剧也是一页：搜索接口一次给的就是全部。
     bangumiDone: false,
+    // 晋江也是一页：聚合列表里翻页由别的来源带着，一页够了。
+    jjwxcDone: false,
     neteaseError: '',
     biliError: '',
     pgcError: '',
     pixivError: '',
     bangumiError: '',
+    jjwxcError: '',
     loading: false,
     requestId: 0
 };
@@ -8785,6 +8815,15 @@ function openHomeEntry(entry, byKeyboard) {
         else focusPageTitle('bangumi-title');
         return;
     }
+    if (entry === 'jjwxc') {
+        showSection('jjwxc');
+        // 晋江没有账号，进来就是搜索框。
+        if (window.JjwxcUI) JjwxcUI.enter();
+        const input = document.getElementById('jjwxc-search-input');
+        if (byKeyboard && input) input.focus();
+        else focusPageTitle('jjwxc-title');
+        return;
+    }
     if (entry === 'search') {
         showSection('search');
         if (byKeyboard) {
@@ -8913,6 +8952,7 @@ function combinedSourceLabel() {
         if (sources[0] === 'bilibili') return t('search.source_bili');
         if (sources[0] === 'bangumi') return t('search.source_bangumi');
         if (sources[0] === 'pixiv') return t('search.source_pixiv');
+        if (sources[0] === 'jjwxc') return t('search.source_jjwxc');
     }
     return t('search.source_all');
 }
@@ -9119,7 +9159,8 @@ function combinedRowElement(row) {
     const badge = document.createElement('span');
     const badgeClass = row.source === 'bilibili' ? 'is-bili'
         : (row.source === 'pixiv' ? 'is-pixiv'
-            : (row.source === 'bangumi' ? 'is-bangumi' : 'is-netease'));
+            : (row.source === 'bangumi' ? 'is-bangumi'
+                : (row.source === 'jjwxc' ? 'is-jjwxc' : 'is-netease')));
     badge.className = 'source-badge ' + badgeClass;
     if (row.kind === 'pgc') {
         badge.textContent = t('search.pgc_badge');
@@ -9129,6 +9170,8 @@ function combinedRowElement(row) {
         badge.textContent = t('search.source_pixiv');
     } else if (row.source === 'bangumi') {
         badge.textContent = t('search.source_bangumi');
+    } else if (row.source === 'jjwxc') {
+        badge.textContent = t('search.source_jjwxc');
     } else {
         badge.textContent = t('search.source_netease');
     }
@@ -9153,6 +9196,14 @@ function combinedRowElement(row) {
         const parts = [row.artists];
         if (row.album) parts.push(row.album);
         if (row.plays) parts.push(t('search.sub_pixiv_bookmarks', { count: formatPlayCount(row.plays) }));
+        sub.textContent = parts.filter(Boolean).join(' · ');
+    } else if (row.source === 'jjwxc') {
+        // 小说的「副标题」是作者、类型和字数。
+        const parts = [row.artists];
+        if (row.album) parts.push(row.album);
+        if (row.jjwxc && row.jjwxc.word_count) {
+            parts.push(t('search.sub_jjwxc_words', { count: row.jjwxc.word_count }));
+        }
         sub.textContent = parts.filter(Boolean).join(' · ');
     } else {
         sub.textContent = row.source === 'bilibili'
@@ -9247,6 +9298,14 @@ async function openUserPlaylists(user) {
 function openCombinedRow(row) {
     if (row && row.source === 'bangumi') {
         openBangumiSubject(String(row.id || ''), row.name || '');
+        return;
+    }
+    if (row.source === 'jjwxc') {
+        // 搜到的是书：切到晋江页，再把详情面板盖上去。
+        if (typeof showView === 'function') showView('jjwxc');
+        if (window.JjwxcUI && typeof JjwxcUI.openDetail === 'function') {
+            JjwxcUI.openDetail(row.id);
+        }
         return;
     }
     if (row.source === 'pixiv') {
@@ -9450,15 +9509,18 @@ function combinedVisibleRows() {
     const netease = rows.filter((row) => row.source === 'netease');
     const bili = rows.filter((row) => row.source === 'bilibili');
     const pixiv = rows.filter((row) => row.source === 'pixiv');
+    const jjwxc = rows.filter((row) => row.source === 'jjwxc');
     sortCombinedRows(netease);
     sortCombinedRows(bili);
     sortCombinedRows(pixiv);
     const merged = [];
-    const count = Math.max(netease.length, bili.length, pixiv.length);
+    const count = Math.max(netease.length, bili.length, pixiv.length,
+        jjwxc.length);
     for (let i = 0; i < count; i += 1) {
         if (netease[i]) merged.push(netease[i]);
         if (bili[i]) merged.push(bili[i]);
         if (pixiv[i]) merged.push(pixiv[i]);
+        if (jjwxc[i]) merged.push(jjwxc[i]);
     }
     return merged.slice(0, COMBINED_MAX_ROWS);
 }
@@ -9560,7 +9622,51 @@ function updateCombinedState(rows) {
 /** 所有来源都翻到底了没有。 */
 function combinedExhausted() {
     return combined.neteaseDone && combined.biliDone
-        && combined.pgcDone && combined.pixivDone;
+        && combined.pgcDone && combined.pixivDone && combined.jjwxcDone;
+}
+
+/** Ask JJWXC for its one page of the search. */
+async function loadCombinedJjwxc(requestId) {
+    if (combined.jjwxcDone) return;
+    try {
+        if (!bridgeHas('jjwxc_search')) {
+            combined.jjwxcError = t('error.unknown');
+            combined.jjwxcDone = true;
+            return;
+        }
+        const result = await state.api.jjwxc_search(combined.keyword, 1, {});
+        if (requestId !== combined.requestId) return;
+        if (!result || result.error) {
+            combined.jjwxcError = (result && (result.error || result.message))
+                || t('error.network');
+            combined.jjwxcDone = true;
+            return;
+        }
+        (result.results || []).forEach((novel) =>
+            combined.rows.push(jjwxcAggrRow(novel)));
+        combined.jjwxcDone = true;
+    } catch (err) {
+        if (requestId !== combined.requestId) return;
+        combined.jjwxcError = t('error.network');
+        combined.jjwxcDone = true;
+    }
+}
+
+/** One novel as a row of the combined list. */
+function jjwxcAggrRow(novel) {
+    const item = novel || {};
+    return {
+        source: 'jjwxc',
+        kind: 'novel',
+        id: String(item.novel_id || ''),
+        name: item.title || '',
+        artists: item.author || '',
+        album: item.type || '',
+        cover: item.cover || '',
+        durationMs: 0,
+        plays: Number(item.score) || 0,
+        jjwxc: item
+    };
 }
 
 /** Ask Pixiv for its one page of the search. */
@@ -9896,6 +10002,9 @@ async function loadCombinedPage() {
     if (sources.indexOf('pixiv') >= 0) {
         wanted.push(loadCombinedPixiv(requestId));
     }
+    if (sources.indexOf('jjwxc') >= 0) {
+        wanted.push(loadCombinedJjwxc(requestId));
+    }
     await Promise.all(wanted);
     if (requestId !== combined.requestId) return;
     combined.loading = false;
@@ -9926,10 +10035,12 @@ async function renderCombinedSearch(keyword, filters) {
     combined.biliDone = false;
     combined.pgcDone = false;
     combined.pixivDone = false;
+    combined.jjwxcDone = false;
     combined.neteaseError = '';
     combined.biliError = '';
     combined.pgcError = '';
     combined.pixivError = '';
+    combined.jjwxcError = '';
     // A source that is filtered out is finished by definition: without this
     // the "no more" line would never show when only one source is asked.
     if (combined.source === 'bilibili') combined.neteaseDone = true;
@@ -9945,6 +10056,15 @@ async function renderCombinedSearch(keyword, filters) {
         combined.pgcDone = true;
     } else if (combined.source !== 'all') {
         combined.pixivDone = true;
+    }
+    // 晋江也是一个独立来源，同理。
+    if (combined.source === 'jjwxc') {
+        combined.neteaseDone = true;
+        combined.biliDone = true;
+        combined.pgcDone = true;
+        combined.pixivDone = true;
+    } else if (combined.source !== 'all') {
+        combined.jjwxcDone = true;
     }
     updateFilterSelects();
     updateFilterChips();
@@ -15967,12 +16087,132 @@ function bindBangumiFeatures() {
     bindBangumiSettings();
 }
 
+/** 把晋江的设置读进设置面板。 */
+function fillJjwxcSettings(s) {
+    const opts = s || {};
+    setChecked('jjwxc-reader-window', opts.reader_window !== false);
+    setValue('jjwxc-reader-font-size', String(opts.reader_font_size || 18));
+    setValue('jjwxc-reader-background', opts.reader_background || 'system');
+    setValue('jjwxc-reader-line-height',
+        String(Math.round((Number(opts.reader_line_height) || 1.9) * 10)));
+    const family = document.getElementById('jjwxc-reader-font-family');
+    if (family) family.value = opts.reader_font_family || '';
+    const dir = document.getElementById('jjwxc-download-dir');
+    if (dir) dir.value = opts.download_dir || '';
+    setChecked('jjwxc-show-vip-chapters', opts.show_vip_chapters !== false);
+    updateJjwxcSettingValues();
+}
+
+/** 把滑块旁边的数字更新一下。 */
+function updateJjwxcSettingValues() {
+    const size = document.getElementById('jjwxc-font-size-value');
+    if (size) {
+        size.textContent = (document.getElementById('jjwxc-reader-font-size') || {}).value
+            || '18';
+    }
+    const lineHeight = document.getElementById('jjwxc-line-height-value');
+    if (lineHeight) {
+        const raw = parseInt((document.getElementById('jjwxc-reader-line-height') || {}).value, 10) || 19;
+        lineHeight.textContent = (raw / 10).toFixed(1);
+    }
+}
+
+/** 绑定晋江的按钮。 */
+function bindJjwxcFeatures() {
+    const tabs = document.getElementById('jjwxc-tabs');
+    if (tabs) {
+        tabs.addEventListener('click', (event) => {
+            const button = event.target.closest('.top-tab');
+            if (!button) return;
+            if (window.JjwxcUI) JjwxcUI.setTab(button.dataset.jjwxcTab);
+        });
+    }
+    const searchButton = document.getElementById('btn-jjwxc-search');
+    if (searchButton) {
+        searchButton.addEventListener('click', () => {
+            if (window.JjwxcUI) JjwxcUI.search();
+        });
+    }
+    const input = document.getElementById('jjwxc-search-input');
+    if (input) {
+        input.addEventListener('keydown', (event) => {
+            if (event.key !== 'Enter') return;
+            if (window.JjwxcUI) JjwxcUI.search();
+        });
+    }
+    const more = document.getElementById('btn-jjwxc-more');
+    if (more) {
+        more.addEventListener('click', () => {
+            if (window.JjwxcUI) JjwxcUI.loadMore();
+        });
+    }
+    const tag = document.getElementById('jjwxc-tag');
+    if (tag) {
+        tag.addEventListener('change', () => {
+            if (window.JjwxcUI) JjwxcUI.setTag(tag.value || '');
+        });
+    }
+    const back = document.getElementById('btn-jjwxc-back');
+    if (back) back.addEventListener('click', () => showView('home'));
+    const detailClose = document.getElementById('btn-jjwxc-detail-close');
+    if (detailClose) {
+        detailClose.addEventListener('click', () => {
+            if (window.JjwxcUI) JjwxcUI.closeDetail();
+        });
+    }
+    const favorite = document.getElementById('btn-jjwxc-detail-favorite');
+    if (favorite) {
+        favorite.addEventListener('click', () => {
+            if (window.JjwxcUI) JjwxcUI.toggleFavorite();
+        });
+    }
+    const download = document.getElementById('btn-jjwxc-detail-download');
+    if (download) {
+        download.addEventListener('click', () => {
+            if (window.JjwxcUI) JjwxcUI.download();
+        });
+    }
+    const readerClose = document.getElementById('btn-jjwxc-reader-close');
+    if (readerClose) {
+        readerClose.addEventListener('click', () => {
+            if (window.JjwxcUI) JjwxcUI.closeReader();
+        });
+    }
+    // 设置面板里的滑块：拖的时候把数字更新一下。
+    const fontSize = document.getElementById('jjwxc-reader-font-size');
+    if (fontSize) {
+        fontSize.addEventListener('input', updateJjwxcSettingValues);
+    }
+    const lineHeight = document.getElementById('jjwxc-reader-line-height');
+    if (lineHeight) {
+        lineHeight.addEventListener('input', updateJjwxcSettingValues);
+    }
+    const save = document.getElementById('btn-jjwxc-settings-save');
+    if (save) {
+        save.addEventListener('click', async () => {
+            if (typeof saveSettings === 'function') await saveSettings();
+            if (window.JjwxcUI && typeof JjwxcUI.reloadSettings === 'function') {
+                await JjwxcUI.reloadSettings();
+            }
+            if (typeof showToast === 'function') showToast('ok', t('common.success'));
+        });
+    }
+    const clearHistory = document.getElementById('btn-jjwxc-clear-history');
+    if (clearHistory) {
+        clearHistory.addEventListener('click', () => {
+            if (window.JjwxcUI) JjwxcUI.clearHistory();
+        });
+    }
+}
+
 if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', bindNewBiliFeatures);
     document.addEventListener('DOMContentLoaded', bindBangumiFeatures);
+    document.addEventListener('DOMContentLoaded', bindJjwxcFeatures);
 } else {
     bindNewBiliFeatures();
     bindBangumiFeatures();
+    bindJjwxcFeatures();
 }
 
 

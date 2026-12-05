@@ -31,10 +31,11 @@
       "local_state": {"play_counts": {...}, "favorites": [...], "recent": [...]},
       "bilibili": {"account": {...}, "folders": [...]},
       "bangumi": {"favorites": [...], "history": [...]},
-      "pixiv": {"account": {...}, "bookmarks": [...], "following": [...], "history": []}
+      "pixiv": {"account": {...}, "bookmarks": [...], "following": [...], "history": []},
+      "jjwxc": {"favorites": [...], "history": [...], "progress": [...], "downloads": [...]}
     }
 
-``bilibili`` / ``bangumi`` / ``pixiv`` 这三节各自独立：备份里没有就跳过，
+``bilibili`` / ``bangumi`` / ``pixiv`` / ``jjwxc`` 这四节各自独立：备份里没有就跳过，
 某一节读失败也不让整次导出失败。
 
 模块不碰 GUI，也不直接发网络请求：数据从 :class:`NeteaseAPI` 的公开方法读，
@@ -90,6 +91,7 @@ __all__ = [
     "export_account_data",
     "export_bangumi_data",
     "export_bilibili_data",
+    "export_jjwxc_data",
     "export_pixiv_data",
     "normalize_sections",
     "plan_import",
@@ -117,6 +119,9 @@ BACKUP_FORMAT = "ncm-account-backup"
 #:
 #: 5 增加了 ``sections``（这份文件带了哪几节），导出和导入都能按节挑选。
 #: 4 版的文件没有这个字段，就按内容里有没有那几块来判断，行为跟从前一样。
+#:
+#: ``jjwxc`` 一节（晋江的本地收藏、阅读历史、阅读进度、下载记录）加在 5 里
+#: ——它同样可以缺，缺了就跳过，所以不单独升版本号。
 BACKUP_VERSION = 5
 
 #: 备份文件的后缀。
@@ -157,6 +162,7 @@ PHASE_LOCAL = "local"
 PHASE_BILI = "bilibili"
 PHASE_BANGUMI = "bangumi"
 PHASE_PIXIV = "pixiv"
+PHASE_JJWXC = "jjwxc"
 
 #: 网易云那一组。
 GROUP_NETEASE = "netease"
@@ -169,6 +175,9 @@ GROUP_BANGUMI = "bangumi"
 
 #: Pixiv 那一组。
 GROUP_PIXIV = "pixiv"
+
+#: 晋江那一组。
+GROUP_JJWXC = "jjwxc"
 
 
 @dataclass(frozen=True)
@@ -230,6 +239,10 @@ SECTIONS: tuple[BackupSection, ...] = (
              informational=True),
     _section("pixiv.bookmarks", GROUP_PIXIV, ("pixiv", "bookmarks")),
     _section("pixiv.following", GROUP_PIXIV, ("pixiv", "following")),
+    _section("jjwxc.favorites", GROUP_JJWXC, ("jjwxc", "favorites")),
+    _section("jjwxc.history", GROUP_JJWXC, ("jjwxc", "history")),
+    _section("jjwxc.progress", GROUP_JJWXC, ("jjwxc", "progress")),
+    _section("jjwxc.downloads", GROUP_JJWXC, ("jjwxc", "downloads")),
 )
 
 #: 所有的节编号。
@@ -1036,6 +1049,133 @@ def export_bangumi_data(
     return {
         "favorites": favorites,
         "history": history,
+        "errors": errors,
+    }
+
+
+def export_jjwxc_data(
+    store: Any,
+    *,
+    sections: Iterable[str] | None = None,
+    progress: Callable[[str, int, int], None] | None = None,
+) -> dict[str, Any]:
+    """把晋江的本地收藏、阅读历史、阅读进度和下载记录整理成一节。
+
+    晋江那边不登录，所以这里**没有网络请求**——收藏、读到哪一章、读了多少
+    本来就只存在本机（``jjwxc.json``），备份就是把那份文件收进去。
+
+    ``sections`` 是要导出的节（见 :data:`SECTIONS`）。``None`` 表示全导。
+
+    返回的这一节长这样：
+
+    .. code-block:: json
+
+        {
+          "favorites": [{"novel_id": "123", "title": "某书", "author": "某人"}],
+          "history": [{"novel_id": "123", "chapter_id": "45", "read_at": 1.0}],
+          "progress": [{"novel_id": "123", "chapter_id": "45", "percent": 0.5}],
+          "downloads": [{"novel_id": "123", "path": "/x/某书.txt", "chapters": 12}],
+          "errors": []
+        }
+    """
+    errors: list[dict[str, str]] = []
+    wanted = _wanted_in_group(sections, GROUP_JJWXC)
+
+    def report(phase: str, current: int, total: int) -> None:
+        if progress is not None:
+            progress(phase, current, total)
+
+    report(PHASE_JJWXC, 0, 1)
+    try:
+        state = store.exportable_state() or {}
+    except Exception as exc:  # noqa: BLE001 - 读不出来也要把别的部分导出
+        state = {}
+        errors.append({"section": PHASE_JJWXC, "message": str(exc)})
+
+    favorites: list[dict[str, Any]] = []
+    if "jjwxc.favorites" in wanted:
+        for item in state.get("favorites") or []:
+            if not isinstance(item, dict):
+                continue
+            key = str(item.get("novel_id") or "").strip()
+            if not key:
+                continue
+            favorites.append({
+                "novel_id": key,
+                "title": str(item.get("title") or ""),
+                "author": str(item.get("author") or ""),
+                "cover": str(item.get("cover") or ""),
+                "intro": str(item.get("intro") or ""),
+                "tags": [str(tag) for tag in (item.get("tags") or [])],
+                "word_count": item.get("word_count") or 0,
+                "status": str(item.get("status") or ""),
+                "added": item.get("added"),
+            })
+
+    history: list[dict[str, Any]] = []
+    if "jjwxc.history" in wanted:
+        for item in state.get("history") or []:
+            if not isinstance(item, dict):
+                continue
+            nkey = str(item.get("novel_id") or "").strip()
+            ckey = str(item.get("chapter_id") or "").strip()
+            if not nkey or not ckey:
+                continue
+            history.append({
+                "novel_id": nkey,
+                "title": str(item.get("title") or ""),
+                "author": str(item.get("author") or ""),
+                "cover": str(item.get("cover") or ""),
+                "chapter_id": ckey,
+                "chapter_title": str(item.get("chapter_title") or ""),
+                "chapter_index": item.get("chapter_index") or 0,
+                "read_at": item.get("read_at"),
+            })
+
+    progress_rows: list[dict[str, Any]] = []
+    if "jjwxc.progress" in wanted:
+        for item in state.get("progress") or []:
+            if not isinstance(item, dict):
+                continue
+            nkey = str(item.get("novel_id") or "").strip()
+            ckey = str(item.get("chapter_id") or "").strip()
+            if not nkey or not ckey:
+                continue
+            progress_rows.append({
+                "novel_id": nkey,
+                "title": str(item.get("title") or ""),
+                "author": str(item.get("author") or ""),
+                "cover": str(item.get("cover") or ""),
+                "chapter_id": ckey,
+                "chapter_title": str(item.get("chapter_title") or ""),
+                "chapter_index": item.get("chapter_index") or 0,
+                "percent": item.get("percent") or 0,
+                "updated": item.get("updated"),
+            })
+
+    downloads: list[dict[str, Any]] = []
+    if "jjwxc.downloads" in wanted:
+        for item in state.get("downloads") or []:
+            if not isinstance(item, dict):
+                continue
+            nkey = str(item.get("novel_id") or "").strip()
+            if not nkey:
+                continue
+            downloads.append({
+                "novel_id": nkey,
+                "title": str(item.get("title") or ""),
+                "author": str(item.get("author") or ""),
+                "path": str(item.get("path") or ""),
+                "chapters": item.get("chapters") or 0,
+                "updated": item.get("updated"),
+            })
+
+    report(PHASE_JJWXC, 1, 1)
+    return {
+        "favorites": favorites,
+        "history": history,
+        "progress": progress_rows,
+        "downloads": downloads,
         "errors": errors,
     }
 
@@ -1909,6 +2049,7 @@ def plan_import(api: Any, payload: dict[str, Any], *, uid: str,
         "local_state": local_state,
         "bilibili": bili_plan,
         "bangumi": _bangumi_plan(payload),
+        "jjwxc": _jjwxc_plan(payload),
         "pixiv": pixiv_plan,
         "warnings": ([{"section": "playlists", "message": playlists_error}]
                      if playlists_error else [])
@@ -1968,6 +2109,98 @@ def _bangumi_plan(payload: dict[str, Any]) -> dict[str, Any]:
         "history": history,
         "favorite_count": len(favorites),
         "history_count": len(history),
+    }
+
+
+def _jjwxc_plan(payload: dict[str, Any]) -> dict[str, Any]:
+    """备份文件里的晋江本地收藏、历史、进度和下载记录。
+
+    晋江没有账号，所以这一节**永远可以恢复**——没有「当前没登录」那种
+    条件。恢复只写本地，不碰服务器。
+    """
+    data = payload.get("jjwxc")
+    if not isinstance(data, dict):
+        data = {}
+    favorites: list[dict[str, Any]] = []
+    for raw in (data.get("favorites") or []):
+        if not isinstance(raw, dict):
+            continue
+        key = str(raw.get("novel_id") or "").strip()
+        if not key:
+            continue
+        favorites.append({
+            "novel_id": key,
+            "title": str(raw.get("title") or ""),
+            "author": str(raw.get("author") or ""),
+            "cover": str(raw.get("cover") or ""),
+            "intro": str(raw.get("intro") or ""),
+            "tags": [str(tag) for tag in (raw.get("tags") or [])],
+            "word_count": raw.get("word_count") or 0,
+            "status": str(raw.get("status") or ""),
+            "added": raw.get("added"),
+        })
+    history: list[dict[str, Any]] = []
+    for raw in (data.get("history") or []):
+        if not isinstance(raw, dict):
+            continue
+        nkey = str(raw.get("novel_id") or "").strip()
+        ckey = str(raw.get("chapter_id") or "").strip()
+        if not nkey or not ckey:
+            continue
+        history.append({
+            "novel_id": nkey,
+            "title": str(raw.get("title") or ""),
+            "author": str(raw.get("author") or ""),
+            "cover": str(raw.get("cover") or ""),
+            "chapter_id": ckey,
+            "chapter_title": str(raw.get("chapter_title") or ""),
+            "chapter_index": raw.get("chapter_index") or 0,
+            "read_at": raw.get("read_at"),
+        })
+    progress_rows: list[dict[str, Any]] = []
+    for raw in (data.get("progress") or []):
+        if not isinstance(raw, dict):
+            continue
+        nkey = str(raw.get("novel_id") or "").strip()
+        ckey = str(raw.get("chapter_id") or "").strip()
+        if not nkey or not ckey:
+            continue
+        progress_rows.append({
+            "novel_id": nkey,
+            "title": str(raw.get("title") or ""),
+            "author": str(raw.get("author") or ""),
+            "cover": str(raw.get("cover") or ""),
+            "chapter_id": ckey,
+            "chapter_title": str(raw.get("chapter_title") or ""),
+            "chapter_index": raw.get("chapter_index") or 0,
+            "percent": raw.get("percent") or 0,
+            "updated": raw.get("updated"),
+        })
+    downloads: list[dict[str, Any]] = []
+    for raw in (data.get("downloads") or []):
+        if not isinstance(raw, dict):
+            continue
+        nkey = str(raw.get("novel_id") or "").strip()
+        if not nkey:
+            continue
+        downloads.append({
+            "novel_id": nkey,
+            "title": str(raw.get("title") or ""),
+            "author": str(raw.get("author") or ""),
+            "path": str(raw.get("path") or ""),
+            "chapters": raw.get("chapters") or 0,
+            "updated": raw.get("updated"),
+        })
+    return {
+        "available": bool(favorites or history or progress_rows or downloads),
+        "favorites": favorites,
+        "history": history,
+        "progress": progress_rows,
+        "downloads": downloads,
+        "favorite_count": len(favorites),
+        "history_count": len(history),
+        "progress_count": len(progress_rows),
+        "download_count": len(downloads),
     }
 
 
@@ -2257,7 +2490,8 @@ def apply_import(api: Any, payload: dict[str, Any], plan: dict[str, Any],
                  local: Any = None,
                  bili: Any = None,
                  pixiv: Any = None,
-                 store: Any = None) -> dict[str, Any]:
+                 store: Any = None,
+                 jjwxc: Any = None) -> dict[str, Any]:
     """按用户的决定把备份并进当前账号。
 
     ``decisions`` 的形状是 ``{"playlists": {歌单 id: {"action": ..., "name": ...}}}``，
@@ -2270,6 +2504,9 @@ def apply_import(api: Any, payload: dict[str, Any], plan: dict[str, Any],
     ``store`` 是本机的 :class:`~src.core.bangumi_store.BangumiStore`。
     Bangumi 的收藏和观看历史写回它，**不碰服务器**——那部分数据本来就
     只存在本地。
+
+    ``jjwxc`` 是本机的 :class:`~src.core.jjwxc_store.JjwxcStore`。晋江的
+    收藏、阅读历史、阅读进度和下载记录写回它，同样**不碰服务器**。
 
     ``pixiv`` 是当前登录的 :class:`~src.core.pixiv.PixivClient`。没登录就
     传 ``None``：Pixiv 那一节只计进 ``skipped``，别的部分照常写。
@@ -2302,6 +2539,9 @@ def apply_import(api: Any, payload: dict[str, Any], plan: dict[str, Any],
             "skipped_detail": [],
             "local_restored": {"play_counts": 0, "favorites": 0, "recent": 0},
             "bilibili": {"folders_created": 0, "videos_added": 0, "skipped": 0},
+            "bangumi": {"favorites_added": 0, "history_added": 0},
+            "jjwxc": {"favorites_added": 0, "history_added": 0,
+                      "progress_added": 0, "downloads_added": 0},
             "pixiv": {"bookmarks_added": 0, "bookmarks_skipped": 0,
                       "followed": 0, "skipped": 0},
             "errors": [{"section": "conflicts",
@@ -2598,6 +2838,27 @@ def apply_import(api: Any, payload: dict[str, Any], plan: dict[str, Any],
             errors.append({"section": PHASE_BANGUMI, "message": str(exc)})
         report(PHASE_BANGUMI, 1, 1)
 
+    # -- 晋江本地收藏、历史、进度、下载记录 -----------------------------------
+    # 没有账号，所以没有「当前没登录」的条件：备份里有就写回本地。
+    # 纯本地操作，不发一个请求。
+    jjwxc_result = {"favorites_added": 0, "history_added": 0,
+                    "progress_added": 0, "downloads_added": 0}
+    jjwxc_plan = plan.get("jjwxc") or {}
+    if jjwxc_plan.get("available") and jjwxc is not None:
+        report(PHASE_JJWXC, 0, 1)
+        try:
+            jjwxc_result["favorites_added"] = int(
+                jjwxc.merge_favorites(jjwxc_plan.get("favorites") or []))
+            jjwxc_result["history_added"] = int(
+                jjwxc.merge_history(jjwxc_plan.get("history") or []))
+            jjwxc_result["progress_added"] = int(
+                jjwxc.merge_progress(jjwxc_plan.get("progress") or []))
+            jjwxc_result["downloads_added"] = int(
+                jjwxc.merge_downloads(jjwxc_plan.get("downloads") or []))
+        except Exception as exc:  # noqa: BLE001
+            errors.append({"section": PHASE_JJWXC, "message": str(exc)})
+        report(PHASE_JJWXC, 1, 1)
+
     return {
         "ok": True,
         "songs_liked": songs_liked,
@@ -2616,6 +2877,7 @@ def apply_import(api: Any, payload: dict[str, Any], plan: dict[str, Any],
         "local_restored": local_restored,
         "bilibili": bili_result,
         "bangumi": bangumi_result,
+        "jjwxc": jjwxc_result,
         "pixiv": pixiv_result,
         "errors": errors,
     }

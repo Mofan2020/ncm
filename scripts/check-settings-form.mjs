@@ -122,6 +122,25 @@ const sandbox = {
     // The helpers fillSettingsForm() leans on.  They are recorded, not
     // performed: the check is about the values the form ends up with.
     fillBangumiSettings: stub('fillBangumiSettings'),
+    fillJjwxcSettings(opts) {
+        const o = opts || {};
+        // The mock DOM elements are created lazily by getElementById.
+        // We just need to ensure they exist and set their values.
+        const readerWindow = document.getElementById('jjwxc-reader-window');
+        if (readerWindow) readerWindow.checked = o.reader_window !== false;
+        const fontSize = document.getElementById('jjwxc-reader-font-size');
+        if (fontSize) fontSize.value = String(o.reader_font_size || 18);
+        const background = document.getElementById('jjwxc-reader-background');
+        if (background) background.value = o.reader_background || 'system';
+        const lineHeight = document.getElementById('jjwxc-reader-line-height');
+        if (lineHeight) lineHeight.value = String(Math.round((Number(o.reader_line_height) || 1.9) * 10));
+        const family = document.getElementById('jjwxc-reader-font-family');
+        if (family) family.value = o.reader_font_family || '';
+        const downloadDir = document.getElementById('jjwxc-download-dir');
+        if (downloadDir) downloadDir.value = o.download_dir || '';
+        const showVip = document.getElementById('jjwxc-show-vip-chapters');
+        if (showVip) showVip.checked = o.show_vip_chapters !== false;
+    },
     updateCrossfadeLabel: stub('updateCrossfadeLabel'),
     updateLyricsScrollIdleLabel: stub('updateLyricsScrollIdleLabel'),
     updateBiliSettingsLabels: stub('updateBiliSettingsLabels'),
@@ -214,12 +233,30 @@ const answer = {
         download_dir: '/tmp/pixiv',
     },
     bangumi: {},
+    jjwxc: {
+        reader_window: true,
+        reader_font_size: 18,
+        reader_background: 'system',
+        reader_line_height: 1.9,
+        reader_font_family: '',
+        show_vip_chapters: true,
+        download_dir: '/tmp/jjwxc',
+    },
 };
 
 // The size limits have to exist before the form is filled, so the check
 // can look at what the form put in them.
 element('bili-danmaku-size-min', 'select');
 element('bili-danmaku-size-max', 'select');
+
+// 晋江阅读器的设置
+element('jjwxc-reader-window', 'check');
+element('jjwxc-reader-font-size', 'select');
+element('jjwxc-reader-background', 'select');
+element('jjwxc-reader-line-height', 'select');
+element('jjwxc-reader-font-family', 'input');
+element('jjwxc-show-vip-chapters', 'check');
+element('jjwxc-download-dir', 'input');
 
 sandbox.state.settings = answer;
 fill();
@@ -243,6 +280,20 @@ check('the page size shows the value the server sent',
     elements.get('pixiv-page-size').value === '30');
 check('the template shows the value the server sent',
     elements.get('pixiv-template').value === 'https://example.test/{id}');
+
+// ---- the JJWXC settings ---------------------------------------------------
+check('the reader window switch shows the value the server sent',
+    elements.get('jjwxc-reader-window').checked === true);
+check('the reader font size shows the value the server sent',
+    elements.get('jjwxc-reader-font-size').value === '18');
+check('the reader background shows the value the server sent',
+    elements.get('jjwxc-reader-background').value === 'system');
+check('the reader line height shows the value the server sent',
+    elements.get('jjwxc-reader-line-height').value === '19');
+check('the show VIP chapters switch shows the value the server sent',
+    elements.get('jjwxc-show-vip-chapters').checked === true);
+check('the download directory shows the value the server sent',
+    elements.get('jjwxc-download-dir').value === '/tmp/jjwxc');
 
 // ---- the danmaku size limits ----------------------------------------------
 // Bilibili gives its danmaku three original sizes: 12, 18 and 25.  A
@@ -320,6 +371,9 @@ const SAVE_READS = [
     'pixiv-nsfw-mode', 'pixiv-include-r18',
     'pixiv-hide-ai', 'pixiv-quality', 'pixiv-bm-private', 'pixiv-template',
     'pixiv-page-size',
+    'jjwxc-reader-window', 'jjwxc-reader-font-size', 'jjwxc-reader-background',
+    'jjwxc-reader-line-height', 'jjwxc-reader-font-family',
+    'jjwxc-show-vip-chapters', 'jjwxc-download-dir',
 ];
 for (const id of SAVE_READS) {
     if (!elements.has(id)) element(id, id.endsWith('-check') ? 'check' : 'input');

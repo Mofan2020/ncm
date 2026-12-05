@@ -269,6 +269,32 @@ class PixivSettings:
 
 
 @dataclass
+class JjwxcSettings:
+    """晋江文学城的设置。
+
+    **不登录**，只看公开免费内容。收藏/阅读历史/阅读进度/下载记录
+    都存在本地（``jjwxc.json``），不上云端。
+    """
+
+    #: 下载落盘的位置。空字符串表示「下载目录/JJWXC」。
+    download_dir: str = ""
+    #: 在章节列表里显示 VIP 章节（标记为 VIP、点击提示不可看）。
+    #: 关掉后列表里直接隐藏 VIP 章节，界面更干净。
+    show_vip_chapters: bool = True
+    #: 阅读时开一个自己的窗口。关掉就在主窗口里读。
+    reader_window: bool = True
+    #: 正文字号（px）。
+    reader_font_size: int = 18
+    #: 阅读背景：``system``（跟应用走）/ ``light`` / ``dark`` / ``sepia``（米黄）/
+    #: ``green``（护眼绿）。
+    reader_background: str = "system"
+    #: 行距倍数（1.2-2.6）。
+    reader_line_height: float = 1.9
+    #: 正文字体。空字符串表示用系统默认。
+    reader_font_family: str = ""
+
+
+@dataclass
 class UISettings:
     """UI-related settings."""
 
@@ -366,6 +392,7 @@ class AppSettings:
     bili: BiliSettings = field(default_factory=BiliSettings)
     bangumi: BangumiSettings = field(default_factory=BangumiSettings)
     pixiv: PixivSettings = field(default_factory=PixivSettings)
+    jjwxc: JjwxcSettings = field(default_factory=JjwxcSettings)
     debug: bool = False
 
 
@@ -623,6 +650,7 @@ class Settings:
                 bili=BiliSettings(**_filtered(BiliSettings, raw.get("bili"))),
                 bangumi=BangumiSettings(**_filtered(BangumiSettings, raw.get("bangumi"))),
                 pixiv=PixivSettings(**_filtered(PixivSettings, raw.get("pixiv"))),
+                jjwxc=JjwxcSettings(**_filtered(JjwxcSettings, raw.get("jjwxc"))),
                 debug=bool(raw.get("debug", False)),
             )
             self._normalize()
@@ -783,6 +811,20 @@ class Settings:
             template = template.replace(bad, "_")
         pixiv.template = template[:120] or "{artist} - {title} - {id}_p{page}"
 
+        jjwxc = self._data.jjwxc
+        jjwxc.download_dir = str(jjwxc.download_dir or "")
+        jjwxc.show_vip_chapters = _as_bool(jjwxc.show_vip_chapters)
+        jjwxc.reader_window = _as_bool(jjwxc.reader_window)
+        jjwxc.reader_font_size = self._clamp_range(jjwxc.reader_font_size,
+                                                    12, 32, 18)
+        background = str(jjwxc.reader_background or "").strip().lower()
+        jjwxc.reader_background = (background if background in
+                                   ("system", "light", "dark", "sepia", "green")
+                                   else "system")
+        jjwxc.reader_line_height = self._clamp_float(jjwxc.reader_line_height,
+                                                     1.2, 2.6, 1.9)
+        jjwxc.reader_font_family = str(jjwxc.reader_font_family or "")[:80]
+
     @staticmethod
     def _clamp_range(value: Any, low: int, high: int, fallback: int) -> int:
         try:
@@ -811,6 +853,8 @@ class Settings:
                 "bangumi": asdict(self._data.bangumi),
                 # Pixiv 的设置同理；少了这一段，改完重启全回默认。
                 "pixiv": asdict(self._data.pixiv),
+                # 晋江的设置同理。
+                "jjwxc": asdict(self._data.jjwxc),
                 "debug": self._data.debug,
             }
             try:
@@ -850,6 +894,10 @@ class Settings:
     @property
     def bangumi(self) -> BangumiSettings:
         return self._data.bangumi
+
+    @property
+    def jjwxc(self) -> JjwxcSettings:
+        return self._data.jjwxc
 
     def local_playlists(self) -> LocalPlaylistSettings:
         return self._data.local_playlists
@@ -912,6 +960,14 @@ class Settings:
         for key, value in kwargs.items():
             if hasattr(self._data.bangumi, key):
                 setattr(self._data.bangumi, key, value)
+        self._normalize()
+        self.save()
+
+    def update_jjwxc(self, **kwargs: Any) -> None:
+        """Store the Jinjiang settings and write them out."""
+        for key, value in kwargs.items():
+            if hasattr(self._data.jjwxc, key):
+                setattr(self._data.jjwxc, key, value)
         self._normalize()
         self.save()
 

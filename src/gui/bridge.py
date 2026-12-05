@@ -35,6 +35,7 @@ from src.core import backup as backup_core
 from src.core import get_api
 from src.core.api import LOGIN_REQUIRED_CODES, cap_quality
 from src.core.downloader import MAX_CONCURRENT, DownloadStats, DownloadTask, SongDownloader
+from src.core.jjwxc_download import JjwxcDownloader
 from src.core.library import get_library, track_key
 from src.core.localmusic import (
     get_local_music,
@@ -46,6 +47,7 @@ from src.core.mediaserver import get_media_server
 from src.core.metacache import get_meta_cache
 from src.gui.bangumi_bridge import BangumiBridge
 from src.gui.bilibili_bridge import BilibiliBridge
+from src.gui.jjwxc_bridge import JjwxcBridge
 from src.gui.pixiv_bridge import PixivBridge
 from src.gui.theme import effective_theme, normalize_theme, system_theme
 from src.i18n import get_i18n, t
@@ -185,6 +187,8 @@ class GuiBridge:
         # Pixiv：登录走一个真正的 pixiv 登录窗口（不抓密码），成人内容按
         # 设置过滤，缩略图走媒体服务器的 /pixiv 代理。
         self.pixiv = PixivBridge(media=self.media, on_event=self._call_js)
+        # 晋江：不登录，只看公开免费内容。收藏/历史/进度/下载记录全在本地。
+        self.jjwxc = JjwxcBridge()
         # The remembered Bilibili cookie has to reach the media server too:
         # the CDN refuses the video streams without it.
         bili_session = self.bilibili.session
@@ -357,6 +361,15 @@ class GuiBridge:
                 "resource_sites": [dict(item)
                                    for item in (self.settings.bangumi.resource_sites or [])],
             },
+            "jjwxc": {
+                "download_dir": self.settings.jjwxc.download_dir or "",
+                "show_vip_chapters": self.settings.jjwxc.show_vip_chapters,
+                "reader_window": self.settings.jjwxc.reader_window,
+                "reader_font_size": self.settings.jjwxc.reader_font_size,
+                "reader_background": self.settings.jjwxc.reader_background,
+                "reader_line_height": self.settings.jjwxc.reader_line_height,
+                "reader_font_family": self.settings.jjwxc.reader_font_family,
+            },
             "auth": {
                 "remember_login": self.settings.auth.remember_login,
             },
@@ -437,6 +450,14 @@ class GuiBridge:
                     "nsfw_mode", "include_r18", "hide_ai", "quality",
                     "download_dir", "template", "bookmark_private",
                     "page_size"}))
+            elif category == "jjwxc":
+                # 晋江的设置：不在这张表里的话，设置弹窗里改了存不下去。
+                self.settings.update_jjwxc(**self._clean(data, {
+                    "download_dir", "show_vip_chapters",
+                    # 阅读器的这几项也是晋江的：不在这张表里，字体大小改了
+                    # 重启就回默认值。
+                    "reader_window", "reader_font_size", "reader_background",
+                    "reader_line_height", "reader_font_family"}))
             elif category == "ui":
                 self.settings.update_ui(**self._clean(data, {
                     "language", "theme", "remember_window_size", "background_image",
@@ -743,6 +764,18 @@ class GuiBridge:
             self.logger.warning("bangumi backup export failed: %s", exc)
             payload.setdefault("errors", []).append(
                 {"section": "bangumi", "message": str(exc)})
+        # 晋江没有账号，但本地收藏、阅读历史、阅读进度和下载记录要进备份。
+        # 这一节纯本地，不发请求。
+        try:
+            payload["jjwxc"] = backup_core.export_jjwxc_data(
+                self.jjwxc.store,
+                sections=sections,
+                progress=self._on_backup_progress,
+            )
+        except Exception as exc:
+            self.logger.warning("jjwxc backup export failed: %s", exc)
+            payload.setdefault("errors", []).append(
+                {"section": "jjwxc", "message": str(exc)})
         if pixiv_signed_in:
             # Pixiv 的收藏和关注在云端，读失败也只是一节空数据。
             try:
@@ -769,6 +802,7 @@ class GuiBridge:
         bili_section = payload.get("bilibili") or {}
         bili_folders = bili_section.get("folders") or []
         bangumi_section = payload.get("bangumi") or {}
+        jjwxc_section = payload.get("jjwxc") or {}
         pixiv_section = payload.get("pixiv") or {}
         pixiv_counts = pixiv_section.get("counts") or {}
         return {
@@ -792,6 +826,10 @@ class GuiBridge:
                                    for item in bili_folders),
             "bangumi_favorites": len(bangumi_section.get("favorites") or []),
             "bangumi_history": len(bangumi_section.get("history") or []),
+            "jjwxc_favorites": len(jjwxc_section.get("favorites") or []),
+            "jjwxc_history": len(jjwxc_section.get("history") or []),
+            "jjwxc_progress": len(jjwxc_section.get("progress") or []),
+            "jjwxc_downloads": len(jjwxc_section.get("downloads") or []),
             "pixiv_bookmarks": int(pixiv_counts.get("bookmarks") or 0),
             "pixiv_following": int(pixiv_counts.get("following") or 0),
             "pixiv_history": int(pixiv_counts.get("history") or 0),
@@ -879,6 +917,7 @@ class GuiBridge:
             "conflicts": plan.get("conflicts", []),
             "bilibili": plan.get("bilibili", {}),
             "bangumi": plan.get("bangumi", {}),
+            "jjwxc": plan.get("jjwxc", {}),
             "pixiv": plan.get("pixiv", {}),
             "skipped": [{"id": item.get("id"), "name": item.get("name"),
                          "reason": item.get("reason")}
@@ -905,6 +944,7 @@ class GuiBridge:
                 bili=self.bilibili.client if self._bili_signed_in() else None,
                 pixiv=self.pixiv.client if self._pixiv_signed_in() else None,
                 store=self.bangumi.store,
+                jjwxc=self.jjwxc.store,
             )
         except Exception as exc:
             self.logger.warning("account backup import failed: %s", exc)
@@ -933,6 +973,7 @@ class GuiBridge:
             "local_restored": result.get("local_restored", {}),
             "bilibili": result.get("bilibili", {}),
             "bangumi": result.get("bangumi", {}),
+            "jjwxc": result.get("jjwxc", {}),
             "pixiv": result.get("pixiv", {}),
             "errors": result.get("errors", []),
         }
@@ -3078,6 +3119,149 @@ class GuiBridge:
             return None
         chosen = result[0] if isinstance(result, list | tuple) else result
         return Path(str(chosen))
+
+    # ------------------------------------------------------------------ 晋江
+    #
+    # 晋江不登录，只看公开免费内容。收藏/历史/进度/下载记录全在本地。
+    def jjwxc_search(self, keyword: str = "", page: int = 1,
+                     filters: dict[str, Any] | None = None) -> dict[str, Any]:
+        """搜索小说。筛选条件见 :mod:`src.core.jjwxc` 的 ``SEARCH_FILTERS``。"""
+        return self.jjwxc.search(keyword, page=page, filters=filters or {})
+
+    def jjwxc_filters(self) -> dict[str, Any]:
+        """筛选条件的选项表（界面的下拉框从这里生成）。"""
+        return self.jjwxc.filters()
+
+    def jjwxc_tags(self) -> dict[str, Any]:
+        """标签清单（``bq`` 筛选用）。"""
+        return self.jjwxc.tags()
+
+    def jjwxc_detail(self, novel_id: str = "") -> dict[str, Any]:
+        """书籍详情（含章节列表，VIP 章节带 is_vip 标记）。"""
+        return self.jjwxc.detail(novel_id)
+
+    def jjwxc_chapters(self, novel_id: str = "") -> dict[str, Any]:
+        """章节列表。"""
+        return {"chapters": self.jjwxc.chapters(novel_id)}
+
+    def jjwxc_chapter(self, novel_id: str = "", chapter_id: str = "") -> dict[str, Any]:
+        """章节正文。VIP 章节返回 is_vip=True、正文为空。"""
+        return self.jjwxc.chapter(novel_id, chapter_id)
+
+    def jjwxc_cover(self, novel_id: str = "") -> dict[str, Any]:
+        """封面图 URL。"""
+        return {"cover": self.jjwxc.cover(novel_id)}
+
+    def jjwxc_favorites(self) -> dict[str, Any]:
+        """本地收藏列表。"""
+        return {"favorites": self.jjwxc.favorite_list()}
+
+    def jjwxc_is_favorite(self, novel_id: str = "") -> dict[str, Any]:
+        """这本书收藏了没有。"""
+        return {"favorite": self.jjwxc.is_favorite(novel_id)}
+
+    def jjwxc_set_favorite(self, novel_id: str = "", favorite: bool = True,
+                           meta: dict[str, Any] | None = None) -> dict[str, Any]:
+        """收藏 / 取消收藏（只写本地）。"""
+        state = self.jjwxc.set_favorite(novel_id, favorite, meta)
+        return {"favorite": state}
+
+    def jjwxc_history(self) -> dict[str, Any]:
+        """本地阅读历史。"""
+        return {"history": self.jjwxc.history_list()}
+
+    def jjwxc_record_reading(self, novel_id: str = "", chapter_id: str = "",
+                             meta: dict[str, Any] | None = None) -> dict[str, Any]:
+        """记一条阅读历史（只写本地）。"""
+        ok = self.jjwxc.record_reading(novel_id, chapter_id, meta)
+        return {"success": ok}
+
+    def jjwxc_clear_history(self) -> dict[str, Any]:
+        """清空阅读历史。"""
+        return {"removed": self.jjwxc.clear_history()}
+
+    def jjwxc_progress(self, novel_id: str = "") -> dict[str, Any]:
+        """这本书读到哪了。"""
+        return {"progress": self.jjwxc.progress(novel_id)}
+
+    def jjwxc_set_progress(self, novel_id: str = "", chapter_id: str = "",
+                           percent: float = 0.0,
+                           meta: dict[str, Any] | None = None) -> dict[str, Any]:
+        """记阅读进度（只写本地）。"""
+        entry = self.jjwxc.set_progress(novel_id, chapter_id,
+                                        percent=percent, meta=meta)
+        return {"progress": entry}
+
+    def jjwxc_downloads(self) -> dict[str, Any]:
+        """本地下载记录。"""
+        return {"downloads": self.jjwxc.downloads()}
+
+    def jjwxc_open_reader(self, novel_id: str = "",
+                          chapter_id: str = "") -> dict[str, Any]:
+        """在单独一个窗口里打开阅读器。
+
+        用户在设置里关掉「阅读时开新窗口」的时候，前端不调这个方法，
+        直接在主窗口里读。这个方法只负责开窗口。
+        """
+        novel = str(novel_id or "").strip()
+        if not novel:
+            return {"success": False, "message": "缺少小说编号"}
+        url = self._jjwxc_reader_url(novel, str(chapter_id or ""))
+        if self._webview_module is None:
+            # 开发模式下没有真窗口：主窗口自己接管。
+            self._call_js("onJjwxcReaderFallback", {"url": url})
+            return {"success": False, "url": url}
+        try:
+            window = self._webview_module.create_window(
+                title="SkycMedia",
+                url=url,
+                js_api=self,
+                width=760,
+                height=880,
+                min_size=(420, 480),
+                resizable=True,
+            )
+        except Exception as exc:  # noqa: BLE001 - 界面不能看到这个
+            self.logger.warning("could not open the reader window: %s", exc)
+            return {"success": False, "message": str(exc)}
+        self._ensure_window_bridge(window)
+        return {"success": True, "url": url}
+
+    def _jjwxc_reader_url(self, novel_id: str, chapter_id: str) -> str:
+        """阅读器页面的地址。"""
+        query = urlencode({"novel": novel_id, "chapter": chapter_id})
+        from src.resources import resource_path
+        html_path = resource_path("src", "gui", "assets", "jjwxc-reader.html")
+        media = getattr(self, "media", None)
+        if media is not None and getattr(media, "running", False):
+            media.set_ui_root(html_path.parent)
+            return media.ui_url("jjwxc-reader.html", query=query)
+        return f"{html_path.as_uri()}?{query}"
+
+    def jjwxc_download(self, novel_id: str = "",
+                       single_file: bool = True) -> dict[str, Any]:
+        """下载一本书的免费章节（VIP 章节跳过）。"""
+        root = self.settings.jjwxc.download_dir or str(
+            Path(self._download_dir()) / "JJWXC")
+        downloader = JjwxcDownloader(self.jjwxc.client, root=root)
+        try:
+            result = downloader.download(novel_id, single_file=single_file)
+        except Exception as exc:  # noqa: BLE001
+            self.logger.warning("晋江下载失败: %s", exc)
+            return {"success": False, "message": str(exc)}
+        if not result.get("ok"):
+            return {"success": False, "message": str(result.get("error") or "")}
+        self.jjwxc.record_download(
+            novel_id, str(result.get("path") or ""),
+            chapters=int(result.get("chapters") or 0),
+            meta={"title": str(result.get("title") or ""),
+                  "author": str(result.get("author") or "")})
+        return {
+            "success": True,
+            "path": str(result.get("path") or ""),
+            "chapters": int(result.get("chapters") or 0),
+            "skipped_vip": int(result.get("skipped_vip") or 0),
+        }
 
     def open_bili_player_window(self, bvid: str = "", page: int = 1,
                                 quality: int = 0) -> dict[str, Any]:

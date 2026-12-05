@@ -42,7 +42,7 @@ def test_the_platform_list_names_every_source():
     match = re.search(r"const COMBINED_SOURCES = \[([^\]]*)\]", APP)
     assert match, "COMBINED_SOURCES is missing"
     sources = re.findall(r"'([a-z]+)'", match.group(1))
-    assert sources == ["netease", "bilibili", "bangumi", "pixiv"], sources
+    assert sources == ["netease", "bilibili", "bangumi", "pixiv", "jjwxc"], sources
 
 
 def test_the_platform_buttons_are_there():
@@ -50,7 +50,7 @@ def test_the_platform_buttons_are_there():
     block = re.search(r'id="aggr-source"[^>]*>(.*?)</div>', HTML, re.S)
     assert block, "the platform control is missing"
     values = re.findall(r'data-value="([a-z]+)"', block.group(1))
-    assert values == ["all", "netease", "bilibili", "bangumi", "pixiv"], values
+    assert values == ["all", "netease", "bilibili", "bangumi", "pixiv", "jjwxc"], values
 
 
 def test_no_platform_means_all_of_them():

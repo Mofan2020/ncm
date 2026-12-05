@@ -131,6 +131,9 @@ _JS_GLOBALS = {
     # Pixiv 的界面在 pixiv.js 里（index.html 在 app.js 之前加载它），
     # 这个名字是那边定义、这边调用的跨文件全局。
     "PixivUI",
+    # 晋江的界面在 jjwxc.js 里（index.html 在 app.js 之前加载它）。
+    "JjwxcUI",
+    "jjwxcState",
     # 弹幕的显示规则在 danmaku-display.js 里，主窗口和播放窗口都加载它。
     "DanmakuDisplay",
 }

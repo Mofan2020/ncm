@@ -143,9 +143,16 @@
         "account": "Account",
         "bookmarks": "Illustrations you saved",
         "following": "People you follow"
+      },
+      "jjwxc": {
+        "favorites": "Saved novels",
+        "history": "Reading history",
+        "progress": "Reading progress",
+        "downloads": "Downloads"
       }
     },
-    "section_other": "Other"
+    "section_other": "Other",
+    "group_jjwxc": "JJWXC novels"
   },
   "bangumi": {
     "api_host": "API host",
@@ -640,7 +647,8 @@
     "undo": "Undo",
     "undone": "Undone",
     "unknown": "Unknown",
-    "warning": "Warning"
+    "warning": "Warning",
+    "load_more": "Load more"
   },
   "disclaimer": {
     "accept": "Agree and continue",
@@ -737,7 +745,8 @@
     "offline": "You are offline",
     "partial_unavailable": "Some data unavailable",
     "subtitle": "Start from one place",
-    "title": "Choose a section"
+    "title": "Choose a section",
+    "entry_jjwxc_desc": "Search JJWXC novels and read the free chapters."
   },
   "local_video": {
     "add_folder": "Add folder",
@@ -1272,7 +1281,9 @@
     "sub_pixiv_bookmarks": "{count} bookmarks",
     "title": "Combined search",
     "source_bangumi": "Bangumi",
-    "sub_bangumi_eps": "{count} episodes"
+    "sub_bangumi_eps": "{count} episodes",
+    "source_jjwxc": "JJWXC",
+    "sub_jjwxc_words": "{count} words"
   },
   "settings": {
     "accent_from_background": "Take the accent colour from the image",
@@ -1311,7 +1322,6 @@
     "desktop_lyrics_text_style_transparent": "Transparent",
     "desktop_lyrics_text_style_white": "Pure white",
     "download": "Downloads",
-    "download_dir": "Download folder",
     "download_lyrics": "Also save lyrics (.lrc)",
     "eq_classical": "Classical",
     "eq_custom": "Custom",
@@ -1414,7 +1424,8 @@
     "update_use_sdm": "Use SDM for update downloads (faster; SDM must be running)",
     "update_via_builtin": "built-in download",
     "update_via_sdm": "via SDM",
-    "updates": "Updates"
+    "updates": "Updates",
+    "download_dir": "Download folder"
   },
   "status": {
     "download_cancelled": "Download cancelled",
@@ -1443,5 +1454,159 @@
     "hint": "You are on v{current}",
     "open": "View",
     "up_to_date": "You are up to date (v{version})"
+  },
+  "jjwxc": {
+    "chapters_empty": "This book has no chapters yet.",
+    "chapter_words": "{count} words",
+    "clear_history": "Clear the reading history",
+    "detail_failed": "The book details could not be read.",
+    "detail_favorites": "{count} favourites",
+    "detail_words": "{count} words",
+    "download": "Download",
+    "download_dir": "Download folder",
+    "download_dir_hint": "Leave it empty to use JJWXC inside the download folder.",
+    "download_done": "Downloaded {count} chapters ({skipped} VIP chapters skipped).",
+    "download_failed": "The download failed.",
+    "download_started": "Downloading the free chapters.",
+    "favorite": "Favourite",
+    "favorite_done": "Saved to your favourites.",
+    "favorite_failed": "The favourite could not be saved.",
+    "favorite_removed": "Removed from your favourites.",
+    "fav_empty": "No favourites yet.",
+    "filter_tag": "Tag",
+    "filter_tag_all": "All tags",
+    "history_empty": "Nothing read yet.",
+    "history_local_only": "Favourites and reading history stay on this computer.",
+    "no_login_hint": "There is no JJWXC account here, so only public free chapters can be read. VIP chapters cannot be opened.",
+    "reader_bg_dark": "Dark",
+    "reader_bg_green": "Green",
+    "reader_bg_light": "Light",
+    "reader_bg_sepia": "Sepia",
+    "reader_bg_system": "Follow the app",
+    "reader_background": "Reading background",
+    "reader_empty": "This chapter has no content.",
+    "reader_font_family": "Text font",
+    "reader_font_family_hint": "Leave it empty to use the system font.",
+    "reader_font_family_placeholder": "for example: Source Han Serif SC",
+    "reader_font_size": "Text size",
+    "reader_line_height": "Line spacing",
+    "reader_next": "Next",
+    "reader_no_chapter": "That chapter was not found.",
+    "reader_position": "Chapter {current} / {total}",
+    "reader_prev": "Previous",
+    "reader_theme": "Background",
+    "reader_title": "{title}",
+    "reader_vip": "This is a VIP chapter. Without a JJWXC account it cannot be read.",
+    "reader_window": "Open the reader in its own window",
+    "reader_window_hint": "With this off the text is read in the main window instead.",
+    "reader_words": "{count} words",
+    "search_empty": "Nothing found. Try another keyword.",
+    "search_failed": "The search failed.",
+    "search_placeholder": "Search by title, author or character",
+    "settings_browse": "Browsing",
+    "settings_reader": "Reader",
+    "show_vip_chapters": "Show VIP chapters in the chapter list",
+    "show_vip_chapters_hint": "A VIP chapter cannot be opened, it is only marked.",
+    "tab_favorites": "Favourites",
+    "tab_history": "Reading history",
+    "tab_search": "Search",
+    "title": "JJWXC novels",
+    "vip_badge": "VIP",
+    "vip_cannot_read": "VIP chapters cannot be viewed.",
+    "words": "words",
+    "filter": {
+      "fw": {
+        "0": "Unlimited",
+        "1": "All works",
+        "2": "Finished at half price",
+        "3": "VIP library",
+        "4": "Short stories (monthly)",
+        "6": "Free",
+        "7": "Yuewen derivative",
+        "5": "Winter stash",
+        "11": "Bonus extras"
+      },
+      "yc": {
+        "0": "Unlimited",
+        "1": "Original",
+        "2": "Derivative"
+      },
+      "xx": {
+        "0": "Unlimited",
+        "1": "Romance",
+        "2": "Boys' love",
+        "3": "Girls' love",
+        "5": "No CP",
+        "6": "Mixed"
+      },
+      "mainview": {
+        "0": "Unlimited",
+        "1": "Male lead",
+        "2": "Female lead",
+        "3": "Top",
+        "4": "Bottom",
+        "5": "Switch",
+        "8": "Unknown",
+        "9": "Other",
+        "12": "Dual POV",
+        "13": "Multi POV"
+      },
+      "sd": {
+        "0": "Unlimited",
+        "1": "Modern",
+        "2": "Ancient",
+        "4": "Alternate history",
+        "5": "Fantasy future"
+      },
+      "lx": {
+        "0": "Unlimited",
+        "1": "Love",
+        "2": "Wuxia",
+        "3": "Fantasy",
+        "4": "Xianxia",
+        "5": "Game",
+        "6": "Legend",
+        "7": "Sci-fi",
+        "8": "Fairy tale",
+        "9": "Thriller",
+        "10": "Mystery",
+        "16": "Plot-driven",
+        "17": "Light novel",
+        "20": "Classical derivative",
+        "18": "Oriental derivative",
+        "19": "Western derivative",
+        "21": "Other derivative",
+        "22": "Nursery rhyme",
+        "23": "Essay",
+        "24": "Fable",
+        "25": "Children's rhyme",
+        "27": "Children's novel"
+      },
+      "isfinish": {
+        "0": "Any",
+        "1": "Ongoing",
+        "2": "Finished"
+      },
+      "sortType": {
+        "0": "Default",
+        "1": "Recently updated",
+        "2": "Points",
+        "3": "Newest",
+        "4": "Favourites",
+        "5": "Word count",
+        "9": "Random",
+        "10": "Top rated finished"
+      }
+    },
+    "filter_label": {
+      "fw": "Scope",
+      "yc": "Originality",
+      "xx": "Orientation",
+      "mainview": "Point of view",
+      "sd": "Era",
+      "lx": "Genre",
+      "isfinish": "Status",
+      "sortType": "Order"
+    }
   }
 }

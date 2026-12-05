@@ -1,0 +1,145 @@
+/* 晋江阅读器的排版。
+ *
+ * 正文那一块的字体、字号、行距、背景都由 CSS 变量控制，变量由
+ * jjwxc-reader.js 的 applySettings() 写上去。默认值在这里给一份，
+ * 免得变量没写时正文是 Times New Roman 12px。
+ *
+ * 背景主题有五种：system（跟应用走）/ light / dark / sepia（米黄）/
+ * green（护眼绿）。system 不写死颜色，交给下面的浅色/深色规则定。
+ */
+
+.jr-root {
+    --jjwxc-font-size: 18px;
+    --jjwxc-line-height: 1.9;
+    --jjwxc-font-family: inherit;
+    --jjwxc-bg: transparent;
+    --jjwxc-fg: inherit;
+    --jjwxc-muted: var(--text-3, #8a8a8a);
+    display: flex;
+    flex-direction: column;
+    height: 100vh;
+    background: var(--jjwxc-bg, var(--bg, #fff));
+    color: var(--jjwxc-fg, var(--text, #222));
+    overflow: hidden;
+}
+
+.jr-head {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    padding: 10px 16px;
+    border-bottom: 1px solid var(--border, rgba(0, 0, 0, .08));
+    flex: 0 0 auto;
+}
+
+.jr-head-text { flex: 1 1 auto; min-width: 0; }
+
+.jr-title {
+    font-size: 14px;
+    font-weight: 600;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.jr-sub {
+    margin-top: 2px;
+    font-size: 12px;
+    color: var(--jjwxc-muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.jr-head-actions { display: flex; gap: 6px; flex: 0 0 auto; }
+
+.jr-btn {
+    min-width: 34px;
+    height: 28px;
+    padding: 0 10px;
+    border-radius: 7px;
+    border: 1px solid var(--border, rgba(0, 0, 0, .1));
+    background: transparent;
+    color: inherit;
+    font-size: 12px;
+    cursor: pointer;
+}
+.jr-btn:hover { background: var(--hover, rgba(0, 0, 0, .05)); }
+.jr-btn:disabled { opacity: .4; cursor: default; }
+.jr-btn-ghost { border-color: transparent; }
+
+.jr-main {
+    flex: 1 1 auto;
+    overflow-y: auto;
+    overflow-x: hidden;
+    scroll-behavior: smooth;
+}
+
+.jr-reader {
+    max-width: 46em;
+    margin: 0 auto;
+    padding: 28px 24px 64px;
+    font-family: var(--jjwxc-font-family);
+    font-size: var(--jjwxc-font-size);
+    line-height: var(--jjwxc-line-height);
+}
+
+.jjwxc-reader-paragraph {
+    margin: 0 0 1.05em;
+    text-align: justify;
+    text-justify: inter-ideograph;
+    word-break: break-word;
+}
+
+.jjwxc-reader-note {
+    margin: 0 0 1em;
+    padding: 12px 14px;
+    border-radius: 8px;
+    font-size: .92em;
+    line-height: 1.7;
+    color: var(--jjwxc-muted);
+    background: rgba(127, 127, 127, .1);
+}
+.jjwxc-reader-note.is-vip { color: #b8860b; background: rgba(184, 134, 11, .12); }
+.jjwxc-reader-note.is-error { color: var(--danger, #d64545); background: rgba(214, 69, 69, .1); }
+
+.jr-loading {
+    position: absolute;
+    top: 64px;
+    left: 50%;
+    transform: translateX(-50%);
+    padding: 6px 14px;
+    border-radius: 999px;
+    font-size: 12px;
+    color: var(--jjwxc-muted);
+    background: var(--card, rgba(127, 127, 127, .12));
+    pointer-events: none;
+}
+
+.jr-foot {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 8px 16px;
+    border-top: 1px solid var(--border, rgba(0, 0, 0, .08));
+    flex: 0 0 auto;
+}
+
+.jr-status {
+    font-size: 12px;
+    color: var(--jjwxc-muted);
+}
+
+/* 深色应用里的默认阅读背景：跟着应用走时用它。 */
+@media (prefers-color-scheme: dark) {
+    .jr-root[data-jjwxc-background="system"] {
+        --jjwxc-bg: #1c1c1e;
+        --jjwxc-fg: #d8d5cd;
+        --jjwxc-muted: #8b8880;
+    }
+}
+
+@media (max-width: 720px) {
+    .jr-reader { padding: 20px 16px 56px; }
+}

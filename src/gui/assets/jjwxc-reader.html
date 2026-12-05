@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SkycMedia</title>
+<link rel="stylesheet" href="jjwxc-reader.css">
+</head>
+<body>
+<div class="jr-root" id="jr-root" data-jjwxc-scroller>
+    <header class="jr-head">
+        <div class="jr-head-text">
+            <div class="jr-title" id="jr-title"></div>
+            <div class="jr-sub" id="jr-sub"></div>
+        </div>
+        <div class="jr-head-actions">
+            <button class="jr-btn" id="jr-font-down" type="button" title="A-">A-</button>
+            <button class="jr-btn" id="jr-font-up" type="button" title="A+">A+</button>
+            <button class="jr-btn" id="jr-theme" type="button" title="theme"></button>
+            <button class="jr-btn" id="jr-close" type="button" title="close"></button>
+        </div>
+    </header>
+
+    <main class="jr-main" id="jr-main">
+        <div class="jr-reader" id="jr-reader"></div>
+        <div class="jr-loading" id="jr-loading" hidden></div>
+    </main>
+
+    <footer class="jr-foot">
+        <button class="jr-btn jr-btn-ghost" id="jr-prev" type="button"></button>
+        <span class="jr-status" id="jr-status"></span>
+        <button class="jr-btn jr-btn-ghost" id="jr-next" type="button"></button>
+    </footer>
+</div>
+<script src="jjwxc-reader.js"></script>
+<script src="jjwxc-reader-window.js"></script>
+</body>
+</html>

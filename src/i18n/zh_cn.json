@@ -143,9 +143,16 @@
         "account": "账号信息",
         "bookmarks": "收藏的插画",
         "following": "关注的人"
+      },
+      "jjwxc": {
+        "favorites": "收藏的小说",
+        "history": "阅读记录",
+        "progress": "阅读进度",
+        "downloads": "下载记录"
       }
     },
-    "section_other": "其它"
+    "section_other": "其它",
+    "group_jjwxc": "晋江小说"
   },
   "bangumi": {
     "api_host": "API 主机",
@@ -640,7 +647,8 @@
     "undo": "撤销",
     "undone": "已撤销",
     "unknown": "未知",
-    "warning": "警告"
+    "warning": "警告",
+    "load_more": "加载更多"
   },
   "disclaimer": {
     "accept": "同意并继续",
@@ -737,7 +745,8 @@
     "offline": "当前离线",
     "partial_unavailable": "部分数据不可用",
     "subtitle": "从一个入口开始",
-    "title": "选择分区"
+    "title": "选择分区",
+    "entry_jjwxc_desc": "搜晋江小说，在线读免费章节。"
   },
   "local_video": {
     "add_folder": "添加文件夹",
@@ -1272,7 +1281,9 @@
     "sub_pixiv_bookmarks": "{count} 收藏",
     "title": "聚合搜索",
     "source_bangumi": "番剧",
-    "sub_bangumi_eps": "共 {count} 集"
+    "sub_bangumi_eps": "共 {count} 集",
+    "source_jjwxc": "晋江",
+    "sub_jjwxc_words": "{count} 字"
   },
   "settings": {
     "accent_from_background": "从背景图片取主色调",
@@ -1311,7 +1322,6 @@
     "desktop_lyrics_text_style_transparent": "透明",
     "desktop_lyrics_text_style_white": "纯白",
     "download": "下载",
-    "download_dir": "下载目录",
     "download_lyrics": "同时下载歌词（.lrc）",
     "eq_classical": "古典",
     "eq_custom": "自定义",
@@ -1414,7 +1424,8 @@
     "update_use_sdm": "借 SDM 下载更新包（更快，需要 SDM 在运行）",
     "update_via_builtin": "内置下载",
     "update_via_sdm": "SDM 多线程",
-    "updates": "更新"
+    "updates": "更新",
+    "download_dir": "下载目录"
   },
   "status": {
     "download_cancelled": "下载已取消",
@@ -1443,5 +1454,159 @@
     "hint": "当前 v{current}",
     "open": "查看",
     "up_to_date": "已是最新版本 v{version}"
+  },
+  "jjwxc": {
+    "chapters_empty": "这一本还没有章节。",
+    "chapter_words": "{count} 字",
+    "clear_history": "清空阅读历史",
+    "detail_failed": "这本书的资料读取失败。",
+    "detail_favorites": "收藏 {count}",
+    "detail_words": "{count} 字",
+    "download": "下载",
+    "download_dir": "下载目录",
+    "download_dir_hint": "留空就存到下载目录下的 JJWXC 文件夹。",
+    "download_done": "下载完成，共 {count} 章（跳过 {skipped} 章 VIP）。",
+    "download_failed": "下载失败。",
+    "download_started": "开始下载免费章节。",
+    "favorite": "收藏",
+    "favorite_done": "已收藏。",
+    "favorite_failed": "收藏没成功。",
+    "favorite_removed": "已取消收藏。",
+    "fav_empty": "还没有收藏。",
+    "filter_tag": "标签",
+    "filter_tag_all": "全部标签",
+    "history_empty": "还没有阅读记录。",
+    "history_local_only": "收藏和阅读记录只存在这台电脑上。",
+    "no_login_hint": "这里不登录晋江账号，只能看公开免费的章节。VIP 章节读不了。",
+    "reader_bg_dark": "深色",
+    "reader_bg_green": "护眼绿",
+    "reader_bg_light": "浅色",
+    "reader_bg_sepia": "米黄",
+    "reader_bg_system": "跟随应用",
+    "reader_background": "阅读背景",
+    "reader_empty": "这一章没有内容。",
+    "reader_font_family": "正文字体",
+    "reader_font_family_hint": "留空就用系统默认字体。",
+    "reader_font_family_placeholder": "例如：Source Han Serif SC",
+    "reader_font_size": "正文字号",
+    "reader_line_height": "行距",
+    "reader_next": "下一章",
+    "reader_no_chapter": "没有找到这一章。",
+    "reader_position": "第 {current} / {total} 章",
+    "reader_prev": "上一章",
+    "reader_theme": "背景",
+    "reader_title": "{title}",
+    "reader_vip": "这一章是 VIP 章节，不登录账号看不到内容。",
+    "reader_window": "阅读时开新窗口",
+    "reader_window_hint": "关掉就在主窗口里读，正文一样全屏。",
+    "reader_words": "{count} 字",
+    "search_empty": "没找到作品，换个关键词试试。",
+    "search_failed": "搜索失败。",
+    "search_placeholder": "搜索书名、作者或主角",
+    "settings_browse": "浏览",
+    "settings_reader": "阅读器",
+    "show_vip_chapters": "在章节列表里显示 VIP 章节",
+    "show_vip_chapters_hint": "VIP 章节点开也看不到内容，这里只是标出来。",
+    "tab_favorites": "收藏",
+    "tab_history": "阅读记录",
+    "tab_search": "搜索",
+    "title": "晋江小说",
+    "vip_badge": "VIP",
+    "vip_cannot_read": "VIP 章节不支持查看。",
+    "words": "字",
+    "filter": {
+      "fw": {
+        "0": "不限",
+        "1": "全站",
+        "2": "完结半价",
+        "3": "VIP库",
+        "4": "短篇包月",
+        "6": "免费",
+        "7": "阅文衍生",
+        "5": "冬日囤文",
+        "11": "福利番外"
+      },
+      "yc": {
+        "0": "不限",
+        "1": "原创",
+        "2": "衍生"
+      },
+      "xx": {
+        "0": "不限",
+        "1": "言情",
+        "2": "纯爱",
+        "3": "百合",
+        "5": "无CP",
+        "6": "多元"
+      },
+      "mainview": {
+        "0": "不限",
+        "1": "男主",
+        "2": "女主",
+        "3": "主攻",
+        "4": "主受",
+        "5": "互攻",
+        "8": "不明",
+        "9": "其他",
+        "12": "双视角",
+        "13": "多视角"
+      },
+      "sd": {
+        "0": "不限",
+        "1": "近代现代",
+        "2": "古色古香",
+        "4": "架空历史",
+        "5": "幻想未来"
+      },
+      "lx": {
+        "0": "不限",
+        "1": "爱情",
+        "2": "武侠",
+        "3": "奇幻",
+        "4": "仙侠",
+        "5": "游戏",
+        "6": "传奇",
+        "7": "科幻",
+        "8": "童话",
+        "9": "惊悚",
+        "10": "悬疑",
+        "16": "剧情",
+        "17": "轻小说",
+        "20": "古典衍生",
+        "18": "东方衍生",
+        "19": "西方衍生",
+        "21": "其他衍生",
+        "22": "儿歌",
+        "23": "散文",
+        "24": "寓言",
+        "25": "童谣",
+        "27": "儿童小说"
+      },
+      "isfinish": {
+        "0": "无限制",
+        "1": "连载",
+        "2": "完结"
+      },
+      "sortType": {
+        "0": "默认",
+        "1": "最近更新",
+        "2": "积分",
+        "3": "最新发表",
+        "4": "收藏数",
+        "5": "字数",
+        "9": "随机排序",
+        "10": "完结高分"
+      }
+    },
+    "filter_label": {
+      "fw": "范围",
+      "yc": "原创性",
+      "xx": "性向",
+      "mainview": "视角",
+      "sd": "时代",
+      "lx": "类型",
+      "isfinish": "进度",
+      "sortType": "排序"
+    }
   }
 }

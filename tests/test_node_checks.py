@@ -36,6 +36,8 @@ CHECKS = (
     ("check-bili-fav-paging.mjs", "the paging of the favourite folders"),
     ("check-bangumi-js.mjs", "the Bangumi page"),
     ("check-pixiv-viewer.mjs", "the Pixiv full-screen image viewer"),
+    ("check-jjwxc-reader.mjs", "the JJWXC reader"),
+    ("check-jjwxc-page.mjs", "the JJWXC page"),
     ("check-settings-form.mjs", "the settings form"),
 )
 
