@@ -183,6 +183,21 @@ const PixivUI = {
         if (discoverMore) {
             discoverMore.addEventListener('click', () => this.loadMoreDiscover());
         }
+        // 「换一批」换掉屏幕上这批，而不是往后接；发现流每次给的就是随机一批，
+        // 换一批比往下翻更像「逛逛」。
+        const discoverShuffle = pixivEl('btn-pixiv-discover-shuffle');
+        if (discoverShuffle) {
+            discoverShuffle.addEventListener('click', () => this.loadDiscover(true));
+        }
+        // 搜索的类型和排序换了就重搜：留在旧结果上没有意义。
+        ['pixiv-search-order', 'pixiv-search-kind'].forEach((id) => {
+            const el = pixivEl(id);
+            if (el) {
+                el.addEventListener('change', () => {
+                    if (pixivState.search.word) this.runSearch(true);
+                });
+            }
+        });
 
         const bmRefresh = pixivEl('btn-pixiv-bm-refresh');
         if (bmRefresh) bmRefresh.addEventListener('click', () => this.loadBookmarks(true));
@@ -493,7 +508,7 @@ const PixivUI = {
 
     /* ---------------------------------------------------------------- 列表 */
 
-    async loadDiscover() {
+    async loadDiscover(refresh) {
         const api = pixivApi();
         if (!api) return;
         if (typeof api.pixiv_home !== 'function') {
@@ -502,7 +517,8 @@ const PixivUI = {
         }
         pixivSetState('pixiv-discover-state', t('common.loading'));
         try {
-            const home = await api.pixiv_home();
+            // refresh 是「换一批」：让后端跳过它那张发现缓存。
+            const home = await api.pixiv_home(!!refresh);
             const works = (home && home.discover) || [];
             pixivState.discover = works;
             if (home && home.feed && home.feed.length) pixivState.feed.works = home.feed;
@@ -511,13 +527,22 @@ const PixivUI = {
                 element.innerHTML = '';
                 works.forEach((work) => element.appendChild(pixivTile(work)));
             }
+            const count = pixivEl('pixiv-discover-count');
+            if (count) {
+                count.textContent = works.length
+                    ? t('pixiv.discover_count', { count: works.length }) : '';
+            }
             // 有作品也可以带话（比如取不到推荐流、兜底成排行榜），照样写出来。
             const note = (home && home.discover_error) || '';
             if (!works.length) {
                 pixivSetStateWithRetry('pixiv-discover-state',
                     note || t('pixiv.discover_empty'), () => this.loadDiscover());
+                const more = pixivEl('btn-pixiv-discover-more');
+                if (more) more.hidden = true;
             } else {
                 pixivSetState('pixiv-discover-state', note);
+                const more = pixivEl('btn-pixiv-discover-more');
+                if (more) more.hidden = false;
             }
         } catch (err) {
             pixivSetStateWithRetry('pixiv-discover-state',
@@ -594,11 +619,13 @@ const PixivUI = {
         }
         const orderEl = pixivEl('pixiv-search-order');
         const order = orderEl ? orderEl.value : 'date_d';
+        const kindEl = pixivEl('pixiv-search-kind');
+        const kind = kindEl ? kindEl.value : 'artworks';
         const page = reset ? 1 : (pixivState.search.page + 1);
         pixivState.search.word = word;
         pixivSetState('pixiv-search-state', t('common.loading'));
         try {
-            const result = await api.pixiv_search(word, page, order);
+            const result = await api.pixiv_search(word, page, order, kind);
             const works = (result && result.works) || [];
             const total = Number(result && result.total) || 0;
             pixivState.search.page = page;

@@ -614,7 +614,12 @@
     "settings_danmaku_font_hint": "这是弹幕在画面上显示的大小，跟下面的原始字号不是一回事。",
     "danmaku_all_filtered": "这个视频有 {count} 条弹幕，都被你的弹幕设置滤掉了",
     "danmaku_all_filtered_hint": "字号区间、颜色、屏蔽词或者数量上限都可能把弹幕全滤掉。",
-    "danmaku_open_settings": "打开设置"
+    "danmaku_open_settings": "打开设置",
+    "tab_search": "搜索",
+    "search_placeholder": "搜索视频",
+    "search_empty_title": "没有搜到视频",
+    "search_empty_hint": "换个关键词，或者把分区改成「全部分区」",
+    "folder_name_empty": "收藏夹名字不能为空"
   },
   "cache": {
     "audio": "音频缓存",
@@ -970,7 +975,9 @@
     "unfollow": "取消关注",
     "viewer_failed": "这张图加载不出来。",
     "viewer_loading": "加载中…",
-    "viewer_reset": "适应窗口"
+    "viewer_reset": "适应窗口",
+    "discover_shuffle": "换一批",
+    "discover_count": "已显示 {count} 张"
   },
   "player": {
     "add_failed": "添加失败",
@@ -1212,7 +1219,17 @@
     "unavailable": "这首歌暂时无法播放",
     "unsubscribe_failed": "取消收藏失败",
     "update_failed": "更新失败",
-    "volume": "音量"
+    "volume": "音量",
+    "search_kind": "搜索类型",
+    "search_kind_song": "单曲",
+    "search_kind_playlist": "歌单",
+    "search_kind_album": "专辑",
+    "search_kind_artist": "歌手",
+    "search_kind_user": "用户",
+    "search_no_playlists": "没有匹配的歌单",
+    "search_no_albums": "没有匹配的专辑",
+    "search_no_users": "没有匹配的用户",
+    "search_no_songs": "没有匹配的单曲"
   },
   "playlist": {
     "creator": "创建者",

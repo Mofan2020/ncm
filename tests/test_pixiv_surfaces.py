@@ -119,8 +119,12 @@ def test_aggregate_search_asks_pixiv_for_a_page() -> None:
     # 它得参与「翻完了没有」的判断，不然「没有更多了」永远不出现
     exhausted = re.search(r"function combinedExhausted\(\)[\s\S]*?\n\}", app)
     assert exhausted and "pixivDone" in exhausted.group(0)
-    # 只选 Pixiv 的时候，另外两个来源要当场算结束
-    assert "combined.source === 'pixiv'" in app
+    # 没被勾选的来源要当场算结束：这张表必须带上 pixiv，而且判断读的是
+    # 实际勾选的来源（combined.sources），不是「只有一个来源」时的特例。
+    done_map = re.search(r"const doneFlag = \{[\s\S]*?\};", app)
+    assert done_map, "doneFlag 表不见了"
+    assert "pixiv: 'pixivDone'" in done_map.group(0)
+    assert "(combined.sources || []).indexOf(name) < 0" in app
     # 点开一张图要能进详情
     assert "function openPixivWork" in app and "PixivUI.openDetail" in app
 

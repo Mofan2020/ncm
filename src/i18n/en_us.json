@@ -614,7 +614,12 @@
     "settings_danmaku_font_hint": "This is how large the danmaku look on the picture, not the size Bilibili gives them.",
     "danmaku_all_filtered": "This video has {count} danmaku, and your danmaku settings hid all of them",
     "danmaku_all_filtered_hint": "The size range, the colours, the blocked words or the count limit can hide every one of them.",
-    "danmaku_open_settings": "Open the settings"
+    "danmaku_open_settings": "Open the settings",
+    "tab_search": "Search",
+    "search_placeholder": "Search videos",
+    "search_empty_title": "No video found",
+    "search_empty_hint": "Try another keyword, or set the partition back to all partitions",
+    "folder_name_empty": "The folder needs a name"
   },
   "cache": {
     "audio": "Audio cache",
@@ -970,7 +975,9 @@
     "unfollow": "Unfollow",
     "viewer_failed": "This image could not be loaded.",
     "viewer_loading": "Loading…",
-    "viewer_reset": "Fit to window"
+    "viewer_reset": "Fit to window",
+    "discover_shuffle": "New batch",
+    "discover_count": "{count} shown"
   },
   "player": {
     "add_failed": "Add failed",
@@ -1212,7 +1219,17 @@
     "unavailable": "This song cannot be played right now",
     "unsubscribe_failed": "Unsubscribe failed",
     "update_failed": "Update failed",
-    "volume": "Volume"
+    "volume": "Volume",
+    "search_kind": "Type",
+    "search_kind_song": "Songs",
+    "search_kind_playlist": "Playlists",
+    "search_kind_album": "Albums",
+    "search_kind_artist": "Artists",
+    "search_kind_user": "Users",
+    "search_no_playlists": "No playlist matches the search",
+    "search_no_albums": "No album matches the search",
+    "search_no_users": "No user matches the search",
+    "search_no_songs": "No song matches the search"
   },
   "playlist": {
     "creator": "Creator",

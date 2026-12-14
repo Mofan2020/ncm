@@ -3063,8 +3063,8 @@ class GuiBridge:
     def pixiv_logout(self) -> dict[str, Any]:
         return self.pixiv.logout()
 
-    def pixiv_home(self) -> dict[str, Any]:
-        return self.pixiv.home()
+    def pixiv_home(self, refresh: bool = False) -> dict[str, Any]:
+        return self.pixiv.home(refresh=refresh)
 
     def pixiv_search(self, word: str = "", page: int = 1,
                      order: str = "date_d", kind: str = "artworks") -> dict[str, Any]:

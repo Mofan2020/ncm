@@ -60,6 +60,7 @@ const sandbox = {
         addEventListener() {},
         matchMedia: () => ({ matches: false, addEventListener() {}, addListener() {} }),
     },
+    navigator: { onLine: true, language: 'zh-CN', userAgent: 'node' },
     Image: class { constructor() { this.crossOrigin = null; } },
 };
 

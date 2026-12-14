@@ -712,6 +712,8 @@ class PixivClient:
         route = {
             "artworks": "/ajax/search/artworks/",
             "illustrations": "/ajax/search/illustrations/",
+            # 旧调用点写的是 illust：当成插画处理，不要退回「全部作品」。
+            "illust": "/ajax/search/illustrations/",
             "manga": "/ajax/search/manga/",
         }.get(kind, "/ajax/search/artworks/")
         params: dict[str, Any] = {

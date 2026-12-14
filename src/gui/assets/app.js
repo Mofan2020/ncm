@@ -68,6 +68,14 @@ const player = {
 
     searchOffset: 0,
     searchTotal: 0,
+    // 网易云页自己的搜索：关键词、类型、已经拿到的五类结果和翻页位置。
+    // 一次 search_multi 把五类都取回来，切类型不用再请求。
+    searchKeyword: '',
+    searchKind: 'song',
+    searchLoading: false,
+    searchDone: false,
+    searchMode: false,
+    searchResults: { songs: [], playlists: [], artists: [], albums: [], users: [] },
     localTracks: [],
     muted: false,
     volume: 0.8,
@@ -3092,6 +3100,8 @@ function syncTopTabs(name) {
 
 async function selectSource(source) {
     player.sourceTab = source;
+    // 换到别的来源就是离开搜索结果：那一条「更多」不该再往搜索里翻。
+    player.searchMode = false;
     player.playlistOpen = null;
     player.currentLocalPlaylist = null;
     player.artistOpen = null;
@@ -3102,6 +3112,10 @@ async function selectSource(source) {
         tab.classList.toggle('is-active', tab.dataset.source === source));
     document.getElementById('local-actions').hidden = source !== 'local';
     document.getElementById('local-playlist-actions').hidden = source !== 'local_playlists';
+    // 本地那一页的搜索框是过滤本地文件，类型下拉在那边没有任何代码读，
+    // 摆着就是一个骗人的控件。
+    const kindRow = document.getElementById('search-kind-row');
+    if (kindRow) kindRow.hidden = source === 'local';
     document.getElementById('btn-list-back').hidden = true;
     document.getElementById('btn-list-more').hidden = true;
     // Switching sources must clear the previous track list.  Without this the
@@ -3603,6 +3617,8 @@ function renderPlaylists(playlists) {
 
 async function openPlaylist(playlist, fresh) {
     player.playlistOpen = playlist;
+    // 打开一个歌单就是离开搜索结果：那一条「更多」不该再往搜索里翻。
+    player.searchMode = false;
     document.getElementById('playlist-list').innerHTML =
         `<p class="empty">${t('common.loading')}</p>`;
     const result = await state.api.get_playlist_tracks(playlist.id, !!fresh);
@@ -3621,6 +3637,7 @@ function backToPlaylists() {
     player.playlistOpen = null;
     player.currentLocalPlaylist = null;
     player.artistOpen = null;
+    player.searchMode = false;
     document.getElementById('btn-list-back').hidden = true;
     // The tracks of the playlist we just left are still in player.visible
     // and still drawn inside #track-list; without clearing here the song
@@ -4590,13 +4607,223 @@ async function doSearch(more) {
         await loadLocal(more);
         return;
     }
+    if (!keyword && !player.searchKeyword) {
+        showToast('warning', t('player.search_empty'));
+        return;
+    }
+    // 搜索是这一页自己的，不再跳去聚合搜索：用户在网易云这一页按搜索，
+    // 要的就是网易云的歌、歌单、专辑，类型下拉也只对这一个来源有意义。
+    await runNeteaseSearch(more);
+}
+
+/** 搜索结果里的一类在「更多」时对应哪个数组。 */
+const NETEASE_SEARCH_KEYS = {
+    song: 'songs',
+    playlist: 'playlists',
+    album: 'albums',
+    artist: 'artists',
+    user: 'users'
+};
+
+/** 当前类型对应的结果数组。 */
+function neteaseSearchList() {
+    const key = NETEASE_SEARCH_KEYS[player.searchKind] || 'songs';
+    return player.searchResults[key] || [];
+}
+
+/**
+ * Search NetEase from this page: one request brings all five kinds back.
+ *
+ * ``more`` continues the list the kind selector is on.  类型切换只重画，
+ * 不会再打一次请求——五类本来就在手上，来回切类型不该等网络。
+ */
+async function runNeteaseSearch(more) {
+    const input = document.getElementById('search-input');
+    const typed = (input && input.value ? input.value : '').trim();
+    const keyword = typed || player.searchKeyword || '';
     if (!keyword) {
         showToast('warning', t('player.search_empty'));
         return;
     }
-    // There is one search now and it covers both sources, so the box in the
-    // sidebar only carries the keyword over to the search page.
-    await openAggregateSearch(keyword);
+    const kindBox = document.getElementById('search-kind');
+    player.searchKind = kindBox ? kindBox.value : (player.searchKind || 'song');
+    if (!more || keyword !== player.searchKeyword) {
+        player.searchKeyword = keyword;
+        player.searchOffset = 0;
+        player.searchDone = false;
+        player.searchResults = { songs: [], playlists: [], artists: [], albums: [], users: [] };
+    }
+    player.searchMode = true;
+    player.searchLoading = true;
+    setListTitle(t('player.search_result', { keyword }));
+    document.getElementById('btn-list-more').hidden = true;
+    if (!more) {
+        // 上一次的列表先清掉，不然翻完一个词再搜另一个词，旧结果还挂在下面。
+        document.getElementById('playlist-list').innerHTML =
+            `<p class="empty">${t('common.loading')}</p>`;
+        document.getElementById('track-list').innerHTML = '';
+        player.visible = [];
+    }
+    try {
+        if (!bridgeHas('search_multi')) {
+            renderEmptyTracks(t('error.unknown'));
+            return;
+        }
+        const result = await state.api.search_multi(keyword, 30, player.searchOffset);
+        if (keyword !== player.searchKeyword) return;
+        if (!result || !result.success) {
+            renderEmptyTracks(bridgeFailure(result, 'player.search_failed'));
+            return;
+        }
+        const results = result.results || {};
+        const names = ['songs', 'playlists', 'artists', 'albums', 'users'];
+        let got = 0;
+        names.forEach((name) => {
+            const page = Array.isArray(results[name]) ? results[name] : [];
+            got = Math.max(got, page.length);
+            player.searchResults[name] = more
+                ? player.searchResults[name].concat(page)
+                : page;
+        });
+        player.searchOffset += got;
+        // 一页少于一整页就是最后一页；接口不返回总数，只能这样判。
+        player.searchDone = got < 30;
+        renderNeteaseSearchResults();
+        // 某一类单独失败不影响别的类，只有一类都没回来时才说原因。
+        const failed = Object.keys(result.errors || {});
+        if (failed.length && !names.some((name) => (player.searchResults[name] || []).length)) {
+            renderEmptyTracks(String((result.errors || {})[failed[0]]) || t('player.search_failed'));
+        }
+    } catch (err) {
+        renderEmptyTracks(t('player.search_failed'));
+    } finally {
+        player.searchLoading = false;
+    }
+}
+
+/** Draw the current kind of the NetEase search out of the results already held. */
+function renderNeteaseSearchResults() {
+    const kind = player.searchKind || 'song';
+    const playlistList = document.getElementById('playlist-list');
+    const trackList = document.getElementById('track-list');
+    if (!playlistList || !trackList) return;
+    playlistList.innerHTML = '';
+    if (kind === 'song') {
+        const songs = player.searchResults.songs || [];
+        if (!songs.length) {
+            renderEmptyTracks(player.searchLoading ? t('common.loading') : t('player.search_no_songs'));
+        } else {
+            playTracksInto(songs, { kind: 'search', name: player.searchKeyword });
+        }
+    } else if (kind === 'playlist') {
+        trackList.innerHTML = '';
+        player.visible = [];
+        const playlists = player.searchResults.playlists || [];
+        if (!playlists.length) {
+            const empty = document.createElement('p');
+            empty.className = 'empty';
+            empty.textContent = t('player.search_no_playlists');
+            playlistList.appendChild(empty);
+            setListCount(0);
+        } else {
+            renderPlaylists(playlists);
+        }
+    } else if (kind === 'artist') {
+        trackList.innerHTML = '';
+        player.visible = [];
+        renderArtistRows(player.searchResults.artists || [], playlistList,
+            'player.search_no_artists');
+    } else if (kind === 'album') {
+        trackList.innerHTML = '';
+        player.visible = [];
+        renderNeteaseAlbumRows(player.searchResults.albums || []);
+    } else if (kind === 'user') {
+        trackList.innerHTML = '';
+        player.visible = [];
+        renderNeteaseUserRows(player.searchResults.users || []);
+    }
+    const more = document.getElementById('btn-list-more');
+    if (more) {
+        const list = neteaseSearchList();
+        more.hidden = player.searchDone || !list.length;
+        more.textContent = t('player.load_more');
+    }
+}
+
+/** Album rows of the NetEase search. */
+function renderNeteaseAlbumRows(albums) {
+    const container = document.getElementById('playlist-list');
+    if (!container) return;
+    container.innerHTML = '';
+    if (!albums.length) {
+        const empty = document.createElement('p');
+        empty.className = 'empty';
+        empty.textContent = t('player.search_no_albums');
+        container.appendChild(empty);
+        setListCount(0);
+        return;
+    }
+    albums.forEach((album) => {
+        const row = document.createElement('div');
+        row.className = 'playlist-row';
+        row.dataset.albumId = album.id;
+        const cover = document.createElement('img');
+        cover.alt = '';
+        cover.loading = 'lazy';
+        if (album.cover_url) setCoverImg(cover, album.cover_url);
+        cover.onerror = () => cover.removeAttribute('src');
+        const meta = document.createElement('div');
+        meta.className = 'pl-meta';
+        const name = document.createElement('span');
+        name.className = 'pl-name';
+        name.textContent = album.name || '';
+        const sub = document.createElement('span');
+        sub.className = 'pl-sub';
+        sub.textContent = album.artist || '';
+        meta.append(name, sub);
+        row.append(cover, meta);
+        row.addEventListener('click', () => openAlbumDetail(album));
+        container.appendChild(row);
+    });
+    setListCount(albums.length);
+}
+
+/** User rows of the NetEase search: click opens the person's playlists. */
+function renderNeteaseUserRows(users) {
+    const container = document.getElementById('playlist-list');
+    if (!container) return;
+    container.innerHTML = '';
+    if (!users.length) {
+        const empty = document.createElement('p');
+        empty.className = 'empty';
+        empty.textContent = t('player.search_no_users');
+        container.appendChild(empty);
+        setListCount(0);
+        return;
+    }
+    users.forEach((user) => {
+        const row = document.createElement('div');
+        row.className = 'playlist-row';
+        row.dataset.userId = user.id;
+        const cover = document.createElement('img');
+        cover.alt = '';
+        cover.loading = 'lazy';
+        if (user.avatar_url) setCoverImg(cover, user.avatar_url);
+        cover.onerror = () => cover.removeAttribute('src');
+        const meta = document.createElement('div');
+        meta.className = 'pl-meta';
+        const name = document.createElement('span');
+        name.className = 'pl-name';
+        name.textContent = user.name || '';
+        const sub = document.createElement('span');
+        sub.className = 'pl-sub';
+        sub.textContent = user.description || '';
+        meta.append(name, sub);
+        row.append(cover, meta);
+        row.addEventListener('click', () => openUserPlaylists(user));
+        container.appendChild(row);
+    });
+    setListCount(users.length);
 }
 
 /**
@@ -5072,7 +5299,8 @@ function initSearchSuggest() {
         if (item) {
             input.value = item.dataset.value;
             suggestBox.hidden = true;
-            openAggregateSearch(item.dataset.value);
+            // 建议只是把词填进框里：搜的是这一页自己的来源，不是聚合搜索。
+            doSearch(false);
         }
     });
 }
@@ -8073,8 +8301,17 @@ function bindStaticEvents() {
     document.getElementById('search-input').addEventListener('keydown', (event) => {
         if (event.key === 'Enter') doSearch(false);
     });
+    // 类型换了只重画，五类结果一次就取回来了。
+    const searchKindBox = document.getElementById('search-kind');
+    if (searchKindBox) {
+        searchKindBox.addEventListener('change', () => {
+            player.searchKind = searchKindBox.value;
+            if (player.searchMode) renderNeteaseSearchResults();
+        });
+    }
     document.getElementById('btn-list-more').addEventListener('click', () => {
-        if (player.sourceTab === 'local') loadLocal(true);
+        if (player.searchMode) runNeteaseSearch(true);
+        else if (player.sourceTab === 'local') loadLocal(true);
         else if (player.sourceTab === 'new_songs') loadNewSongs(true);
         else if (player.sourceTab === 'recommend_mv') loadRecommendMVs(true);
         else if (player.sourceTab === 'followed_artists') loadFollowedArtists(true);
@@ -8557,7 +8794,18 @@ const biliSection = {
     loading: false,
     exhausted: false,
     // 'recommend' is the B站 feed; 'hot' is the partition list.
-    tab: 'recommend'
+    tab: 'recommend',
+    // 搜索是这一页自己的：关键词、排序、分区、页码和已经拿到的结果。
+    search: {
+        word: '',
+        order: 'default',
+        partition: 'all',
+        page: 1,
+        items: [],
+        loading: false,
+        error: '',
+        exhausted: true
+    }
 };
 
 /** The home card the user came from, so the way back lands on it. */
@@ -9610,27 +9858,43 @@ function combinedVisibleRows() {
     return merged.slice(0, COMBINED_MAX_ROWS);
 }
 
-/** The "找到 N 条" line. */
+/** 每个来源自己的错误，按界面上的来源顺序。 */
+function combinedFailures() {
+    const failures = [];
+    const add = (source, message) => {
+        if (message) failures.push({ source: source, message: message });
+    };
+    add('netease', combined.neteaseError);
+    add('bilibili', combined.biliError);
+    add('bangumi', combined.bangumiError);
+    add('pixiv', combined.pixivError);
+    add('jjwxc', combined.jjwxcError);
+    return failures;
+}
+
+/** The "找到 N 条 · 网易云 3 · B站 5" line. */
 function updateCombinedMeta(rows) {
     const meta = document.getElementById('aggr-meta');
     if (!meta) return;
-    let neteaseCount = 0;
-    let biliCount = 0;
+    const counts = {};
+    COMBINED_SOURCES.forEach((name) => { counts[name] = 0; });
     rows.forEach((row) => {
-        if (row.source === 'bilibili') biliCount += 1;
-        else neteaseCount += 1;
+        if (Object.prototype.hasOwnProperty.call(counts, row.source)) counts[row.source] += 1;
     });
-    let text = t('search.result_count', { count: rows.length }) + ' · '
-        + t('search.result_split', { netease: neteaseCount, bili: biliCount });
-    let pixivCount = 0;
-    rows.forEach((row) => { if (row.source === 'pixiv') pixivCount += 1; });
-    if (pixivCount) text += ' · ' + t('search.result_pixiv', { count: pixivCount });
-    if (combined.neteaseError || combined.biliError) {
-        // One source failed: the other one still counts, the broken one is named.
-        const okSource = combined.neteaseError ? t('search.source_bili') : t('search.source_netease');
-        const okCount = combined.neteaseError ? biliCount : neteaseCount;
-        const badSource = combined.neteaseError ? t('search.source_netease') : t('search.source_bili');
-        text = t('search.result_partial', { ok: okSource + ' ' + okCount, failed: badSource });
+    let text = t('search.result_count', { count: rows.length });
+    COMBINED_SOURCES.forEach((name) => {
+        if (counts[name]) {
+            // 每个来源都单列，不再把「非 B 站」的都算进网易云——以前番剧、
+            // 晋江、Pixiv 的条数都被算到网易云头上了。
+            text += ' · ' + t('search.source_' + name) + ' ' + counts[name];
+        }
+    });
+    const failures = combinedFailures();
+    if (failures.length) {
+        text = t('search.result_partial', {
+            ok: text,
+            failed: failures.map((entry) => t('search.source_' + entry.source)).join('、')
+        });
     }
     meta.textContent = text;
 }
@@ -9645,15 +9909,12 @@ function updateCombinedState(rows) {
         errorBox.innerHTML = '';
         errorBox.hidden = true;
     }
-    const failed = combined.neteaseError || combined.biliError;
-    if (failed && errorBox) {
-        const bothFailed = combined.neteaseError && combined.biliError;
-        const source = bothFailed
-            ? t('search.source_all')
-            : (combined.neteaseError ? t('search.source_netease') : t('search.source_bili'));
-        const message = combined.neteaseError || combined.biliError;
+    const failures = combinedFailures();
+    if (failures.length && errorBox) {
         const text = document.createElement('span');
-        text.textContent = t('search.error_source', { source: source, message: message });
+        text.textContent = failures.map((entry) => t('search.error_source', {
+            source: t('search.source_' + entry.source), message: entry.message
+        })).join('；');
         errorBox.appendChild(text);
         const retry = document.createElement('button');
         retry.className = 'btn btn-link';
@@ -9672,12 +9933,11 @@ function updateCombinedState(rows) {
             t('search.offline_hint')));
         return;
     }
-    if (combined.neteaseError && combined.biliError) {
+    if (failures.length) {
         box.appendChild(buildStateBlock('close', t('search.error_title'),
-            t('search.error_source', {
-                source: t('search.source_all'),
-                message: combined.neteaseError || combined.biliError
-            }), t('common.retry'), () => {
+            failures.map((entry) => t('search.error_source', {
+                source: t('search.source_' + entry.source), message: entry.message
+            })).join('；'), t('common.retry'), () => {
                 renderCombinedSearch(combined.keyword, combinedFilters());
             }));
         return;
@@ -9692,7 +9952,8 @@ function updateCombinedState(rows) {
 /** 所有来源都翻到底了没有。 */
 function combinedExhausted() {
     return combined.neteaseDone && combined.biliDone
-        && combined.pgcDone && combined.pixivDone && combined.jjwxcDone;
+        && combined.pgcDone && combined.pixivDone
+        && combined.jjwxcDone && combined.bangumiDone;
 }
 
 /** Ask JJWXC for its one page of the search. */
@@ -9932,7 +10193,9 @@ async function loadCombinedBangumi(requestId) {
         if (requestId !== combined.requestId) return;
         const items = Array.isArray(result) ? result : ((result && result.items) || []);
         items.forEach((subject) => combined.rows.push(bangumiSubjectRow(subject)));
-        if (!items.length) combined.bangumiDone = true;
+        // 这个来源只有一页：不管有没有结果都算结束。以前只有空列表才算，
+        // 于是点「更多」会把同一批再追加一遍，而且「没有更多了」永远不出现。
+        combined.bangumiDone = true;
     } catch (err) {
         if (requestId !== combined.requestId) return;
         combined.bangumiError = t('error.network');
@@ -10111,35 +10374,33 @@ async function renderCombinedSearch(keyword, filters) {
     combined.pgcDone = false;
     combined.pixivDone = false;
     combined.jjwxcDone = false;
+    combined.bangumiDone = false;
     combined.neteaseError = '';
     combined.biliError = '';
     combined.pgcError = '';
     combined.pixivError = '';
     combined.jjwxcError = '';
+    combined.bangumiError = '';
     // A source that is filtered out is finished by definition: without this
     // the "no more" line would never show when only one source is asked.
-    if (combined.source === 'bilibili') combined.neteaseDone = true;
-    if (combined.source === 'netease') {
-        combined.biliDone = true;
+    // 以前这一段是逐个来源手写的 if，加 Bangumi 的时候漏掉了——于是第二次
+    // 搜索时 Bangumi 还停在上一轮的「已结束」，一条都不会再问。现在按来源
+    // 表统一处理，新增来源只要进 COMBINED_SOURCES 就够了。
+    const doneFlag = {
+        netease: 'neteaseDone',
+        bilibili: 'biliDone',
+        bangumi: 'bangumiDone',
+        pixiv: 'pixivDone',
+        jjwxc: 'jjwxcDone'
+    };
+    COMBINED_SOURCES.forEach((name) => {
+        if ((combined.sources || []).indexOf(name) < 0) {
+            combined[doneFlag[name]] = true;
+        }
+    });
+    // PGC 不是独立来源：它跟着 B 站视频那一路开关。
+    if ((combined.sources || []).indexOf('bilibili') < 0) {
         combined.pgcDone = true;
-    }
-    // Pixiv 跟网易云、B 站是三个独立来源：只问一个的时候，另外两个当场算
-    // 「结束」，不然「没有更多了」那一行永远不出现。
-    if (combined.source === 'pixiv') {
-        combined.neteaseDone = true;
-        combined.biliDone = true;
-        combined.pgcDone = true;
-    } else if (combined.source !== 'all') {
-        combined.pixivDone = true;
-    }
-    // 晋江也是一个独立来源，同理。
-    if (combined.source === 'jjwxc') {
-        combined.neteaseDone = true;
-        combined.biliDone = true;
-        combined.pgcDone = true;
-        combined.pixivDone = true;
-    } else if (combined.source !== 'all') {
-        combined.jjwxcDone = true;
     }
     renderCombinedFilterBar();
     updateFilterChips();
@@ -10332,7 +10593,10 @@ function renderBiliResults() {
 
 /** Read the partitions once; they do not change while the app runs. */
 async function loadBiliPartitions() {
-    if (biliSection.partitions.length) return;
+    if (biliSection.partitions.length) {
+        renderBiliSearchPartitions();
+        return;
+    }
     try {
         if (!bridgeHas('get_bilibili_partitions')) {
             biliSection.partitions = [];
@@ -10347,6 +10611,7 @@ async function loadBiliPartitions() {
         biliSection.partitions = [];
     }
     renderBiliChips();
+    renderBiliSearchPartitions();
 }
 
 /**
@@ -10391,6 +10656,114 @@ async function renderBili(rid) {
         biliSection.error = t('error.network');
         biliSection.loading = false;
         renderBiliResults();
+    }
+}
+
+/* ------------------------------------------------------ bilibili search */
+
+/** Fill the partition dropdown of the search bar (the same list as the chips). */
+function renderBiliSearchPartitions() {
+    const select = document.getElementById('bili-search-partition');
+    if (!select) return;
+    const signature = biliSection.partitions.map((p) => p.rid).join(',');
+    if (select.dataset.signature === signature) return;
+    const keep = select.value || biliSection.search.partition || 'all';
+    select.innerHTML = '';
+    const all = document.createElement('option');
+    all.value = 'all';
+    all.textContent = t('search.partition_all');
+    select.appendChild(all);
+    biliSection.partitions.forEach((partition) => {
+        if (!partition || !partition.rid) return;
+        const option = document.createElement('option');
+        option.value = String(partition.rid);
+        const key = BILI_CHIP_KEYS[partition.key];
+        option.textContent = key ? t(key) : (partition.name || String(partition.rid));
+        select.appendChild(option);
+    });
+    select.dataset.signature = signature;
+    select.value = keep;
+}
+
+/** Draw the search grid, its "more" button and its states. */
+function renderBiliSearchResults() {
+    const grid = document.getElementById('bili-search-results');
+    const box = document.getElementById('bili-search-state');
+    const more = document.getElementById('btn-bili-search-more');
+    const search = biliSection.search;
+    if (!grid) return;
+    grid.innerHTML = '';
+    if (box) box.innerHTML = '';
+    search.items.forEach((track) => grid.appendChild(biliCardElement(track)));
+    if (more) {
+        more.hidden = search.loading || search.exhausted || !search.items.length;
+        more.textContent = search.loading ? t('common.loading') : t('bili.load_more');
+        more.disabled = search.loading;
+    }
+    if (!box) return;
+    if (search.error) {
+        box.appendChild(buildStateBlock('close', t('bili.error_title'),
+            t('bili.error_hint', { message: search.error }),
+            t('common.retry'), () => runBiliSearch(false)));
+    } else if (!search.loading && !search.items.length && search.word) {
+        box.appendChild(buildStateBlock('list', t('bili.search_empty_title'),
+            t('bili.search_empty_hint'), '', null));
+    }
+}
+
+/**
+ * Search Bilibili from its own page.
+ *
+ * 排序和分区都是这条搜索路的真实参数（``search/type`` 认 ``order`` 与
+ * ``tids``），和聚合搜索里那一套是同两个值，不另造一份。
+ */
+async function runBiliSearch(more) {
+    const input = document.getElementById('bili-search-input');
+    const word = input ? input.value.trim() : '';
+    const search = biliSection.search;
+    if (!more && !word) {
+        showToast('warning', t('player.search_empty'));
+        return;
+    }
+    if (!more) {
+        search.word = word;
+        search.page = 1;
+        search.items = [];
+        search.error = '';
+        search.exhausted = false;
+    }
+    const orderBox = document.getElementById('bili-search-order');
+    const partBox = document.getElementById('bili-search-partition');
+    if (orderBox) search.order = orderBox.value;
+    if (partBox) search.partition = partBox.value;
+    search.loading = true;
+    renderBiliSearchResults();
+    try {
+        if (!bridgeHas('search_bilibili_tracks')) {
+            search.error = t('error.unknown');
+            search.loading = false;
+            renderBiliSearchResults();
+            return;
+        }
+        const result = await state.api.search_bilibili_tracks(
+            search.word, search.partition, search.order, search.page, 30);
+        if (!result || !result.success) {
+            search.error = bridgeFailure(result, 'error.network');
+            search.loading = false;
+            renderBiliSearchResults();
+            return;
+        }
+        const tracks = result.tracks || result.items || [];
+        search.items = search.page === 1 ? tracks : search.items.concat(tracks);
+        // A short page is the last one; the route has no total.
+        search.exhausted = tracks.length < 30;
+        search.page += 1;
+        search.loading = false;
+        renderBiliSearchResults();
+    } catch (err) {
+        search.error = t('error.network');
+        search.loading = false;
+        renderBiliSearchResults();
     }
 }
 
@@ -10977,7 +11350,7 @@ async function logoutBili() {
 
 /** Switch between the recommendation feed, the hot list, the favourites and the history. */
 function setBiliTab(tab) {
-    const known = ['recommend', 'hot', 'favorites', 'history'];
+    const known = ['recommend', 'hot', 'favorites', 'history', 'search'];
     biliSection.tab = known.indexOf(tab) >= 0 ? tab : 'recommend';
     document.querySelectorAll('#bili-tabs .top-tab').forEach((el) =>
         el.classList.toggle('is-active', el.dataset.tab === biliSection.tab));
@@ -10992,10 +11365,19 @@ function setBiliTab(tab) {
     if (favorites) favorites.hidden = biliSection.tab !== 'favorites';
     const history = document.getElementById('bili-history');
     if (history) history.hidden = biliSection.tab !== 'history';
+    const search = document.getElementById('bili-search');
+    if (search) search.hidden = biliSection.tab !== 'search';
     if (biliSection.tab === 'favorites') loadBiliFolders();
     if (biliSection.tab === 'history') loadBiliHistory(true);
     if (biliSection.tab === 'recommend') loadBiliRecommend(true);
     if (biliSection.tab === 'hot' && !biliSection.items.length) renderBili(biliSection.rid);
+    if (biliSection.tab === 'search') {
+        // 分区清单跟热门那一排是同一份；拉一次之后下拉就有内容了。
+        loadBiliPartitions();
+        renderBiliSearchResults();
+        const input = document.getElementById('bili-search-input');
+        if (input) input.focus();
+    }
 }
 
 /**
@@ -12748,12 +13130,39 @@ async function coinBiliVideo(count) {
 }
 
 /**
+ * One folder row of the favourite picker: a tick box and the folder's name.
+ *
+ * 新建收藏夹之后也要画一行，所以这一小段单独拿出来——两处各写一份的话，
+ * 「新建的那一行」很容易漏掉 `data-was`，保存时就被当成「原来就勾着」。
+ */
+function biliFavFolderRow(folder) {
+    const row = document.createElement('label');
+    row.className = 'bili-fav-item is-check';
+    const check = document.createElement('input');
+    check.type = 'checkbox';
+    check.className = 'option checkbox';
+    check.dataset.folder = String(folder.id || '');
+    check.checked = !!folder.favoured;
+    // 记下打开时是什么状态，保存时才知道哪些是这次改的。
+    check.dataset.was = check.checked ? '1' : '0';
+    const text = document.createElement('span');
+    text.textContent = (folder.title || '') + ' · '
+        + t('bili.folder_media_count', { count: folder.media_count || 0 });
+    row.appendChild(check);
+    row.appendChild(text);
+    return row;
+}
+
+/**
  * Open the favourite picker.
  *
  * 不是「点一下某个收藏夹就等于收藏了」的一排按钮，而是勾选列表：B站一个
  * 视频本来就能同时进好几个收藏夹，勾上几个就是几个，取消勾选就是从那个
  * 收藏夹里拿出来。弹窗右上角的 X 和「取消」都能直接关掉，不必先选点什么
  * —— 以前那块贴在页面里的列表，选错了就只能硬着头皮选一个才能走。
+ *
+ * 弹窗顶上还带着「新建收藏夹」：一个还没有收藏夹的账号，要先建一个才有
+ * 地方可勾；以前这里只有一句「还没有收藏夹」，用户只能退出去找管理入口。
  */
 async function openBiliFavoritePanel() {
     const list = document.getElementById('bili-fav-list');
@@ -12777,26 +13186,66 @@ async function openBiliFavoritePanel() {
             return;
         }
         folders.forEach((folder) => {
-            if (!folder) return;
-            const row = document.createElement('label');
-            row.className = 'bili-fav-item is-check';
-            const check = document.createElement('input');
-            check.type = 'checkbox';
-            check.className = 'option checkbox';
-            check.dataset.folder = String(folder.id || '');
-            check.checked = !!folder.favoured;
-            // 记下打开时是什么状态，保存时才知道哪些是这次改的。
-            check.dataset.was = check.checked ? '1' : '0';
-            const text = document.createElement('span');
-            text.textContent = (folder.title || '') + ' · '
-                + t('bili.folder_media_count', { count: folder.media_count || 0 });
-            row.appendChild(check);
-            row.appendChild(text);
-            list.appendChild(row);
+            if (folder) list.appendChild(biliFavFolderRow(folder));
         });
     } catch (err) {
         list.innerHTML = '';
         list.appendChild(buildStateBlock('folder', t('bili.favorite_failed'), ''));
+    }
+}
+
+/**
+ * Create a folder from inside the favourite picker and tick it.
+ *
+ * 建好之后立刻勾上：用户在这一步想做的本来就是「收进一个新夹子」，
+ * 再让他自己点一下是多余的动作；保存时这一行会被算进 add_media_ids。
+ */
+async function createFolderInBiliFavPanel() {
+    const input = document.getElementById('bili-fav-new-title');
+    const title = (input && input.value ? input.value : '').trim();
+    if (!title) {
+        showToast('warning', t('bili.folder_name_empty'));
+        return;
+    }
+    if (!bridgeHas('bili_create_favorite_folder')) {
+        showToast('error', t('error.unknown'));
+        return;
+    }
+    const privateBox = document.getElementById('bili-fav-new-private');
+    const privacy = privateBox && privateBox.checked ? 1 : 0;
+    const button = document.getElementById('btn-bili-fav-create');
+    if (button) button.disabled = true;
+    try {
+        const result = await state.api.bili_create_favorite_folder(title, '', privacy);
+        if (!result || !result.success) {
+            showToast('error', biliFailure(result, 'bili.folder_create'));
+            return;
+        }
+        const list = document.getElementById('bili-fav-list');
+        if (list) {
+            // 空列表原来放的是「还没有收藏夹」那块提示，建完就该让位。
+            const placeholder = list.querySelector('.state-block');
+            if (placeholder) placeholder.remove();
+            const row = biliFavFolderRow({
+                id: result.id || '',
+                title: title,
+                media_count: 0,
+                favoured: false,
+            });
+            const check = row.querySelector('input[data-folder]');
+            if (check) {
+                check.checked = true;
+                check.dataset.was = '0';
+            }
+            list.appendChild(row);
+        }
+        if (input) input.value = '';
+        if (privateBox) privateBox.checked = false;
+        showToast('success', t('bili.folder_created'));
+    } catch (err) {
+        showToast('error', t('bili.folder_create'));
+    } finally {
+        if (button) button.disabled = false;
     }
 }
 
@@ -14415,6 +14864,29 @@ function bindSectionEvents() {
             setBiliTab(tab.dataset.tab);
         });
     }
+    // B站自己的搜索：关键词、排序、分区都是这一路的参数。
+    const biliSearchBtn = document.getElementById('btn-bili-search');
+    if (biliSearchBtn) {
+        biliSearchBtn.addEventListener('click', () => runBiliSearch(false));
+    }
+    const biliSearchInput = document.getElementById('bili-search-input');
+    if (biliSearchInput) {
+        biliSearchInput.addEventListener('keydown', (event) => {
+            if (event.key === 'Enter') {
+                event.preventDefault();
+                runBiliSearch(false);
+            }
+        });
+    }
+    const biliSearchMore = document.getElementById('btn-bili-search-more');
+    if (biliSearchMore) biliSearchMore.addEventListener('click', () => runBiliSearch(true));
+    ['bili-search-order', 'bili-search-partition'].forEach((id) => {
+        const select = document.getElementById(id);
+        if (!select) return;
+        select.addEventListener('change', () => {
+            if (biliSection.search.word) runBiliSearch(false);
+        });
+    });
     const favPrev = document.getElementById('btn-bili-fav-prev');
     if (favPrev) {
         favPrev.addEventListener('click', () => gotoBiliFavoritePage(biliFavorites.page - 1));
@@ -15198,6 +15670,18 @@ function bindNewBiliFeatures() {
     if (folderManage) folderManage.addEventListener('click', openBiliFolderManage);
     const folderCreate = document.getElementById('btn-bili-folder-create');
     if (folderCreate) folderCreate.addEventListener('click', createBiliFolder);
+    // 收藏弹窗里的「新建收藏夹」：建完直接勾上，保存时一起提交。
+    const favCreate = document.getElementById('btn-bili-fav-create');
+    if (favCreate) favCreate.addEventListener('click', createFolderInBiliFavPanel);
+    const favNewTitle = document.getElementById('bili-fav-new-title');
+    if (favNewTitle) {
+        favNewTitle.addEventListener('keydown', (event) => {
+            if (event.key === 'Enter') {
+                event.preventDefault();
+                createFolderInBiliFavPanel();
+            }
+        });
+    }
     const relationsSegments = document.getElementById('bili-relations-segments');
     if (relationsSegments) {
         relationsSegments.addEventListener('click', (event) => {

@@ -379,6 +379,8 @@
                             data-tab="favorites" data-i18n="bili.tab_favorites"></button>
                     <button class="top-tab is-compact" type="button" role="tab"
                             data-tab="history" data-i18n="bili.tab_history"></button>
+                    <button class="top-tab is-compact" type="button" role="tab"
+                            data-tab="search" data-i18n="bili.tab_search"></button>
                 </div>
 
                 <div class="chip-row" id="bili-chips"></div>
@@ -387,6 +389,31 @@
                 <button class="btn btn-sm btn-block" id="btn-bili-more" type="button" hidden
                         data-i18n="bili.load_more"></button>
                 <div class="result-end" id="bili-end" hidden></div>
+
+                <!-- 搜索：只搜 B站，排序和分区是它自己的条件 -->
+                <div id="bili-search" hidden>
+                    <div class="source-search inline-form">
+                        <div class="search-wrapper">
+                            <input type="search" id="bili-search-input" autocomplete="off"
+                                   spellcheck="false"
+                                   data-i18n-placeholder="bili.search_placeholder">
+                        </div>
+                        <select id="bili-search-order" class="select">
+                            <option value="default" data-i18n="search.order_default"></option>
+                            <option value="play" data-i18n="search.order_play"></option>
+                            <option value="date" data-i18n="search.order_date"></option>
+                        </select>
+                        <select id="bili-search-partition" class="select">
+                            <option value="all" data-i18n="search.partition_all"></option>
+                        </select>
+                        <button id="btn-bili-search" class="btn btn-primary" type="button"
+                                data-i18n="bili.tab_search"></button>
+                    </div>
+                    <div class="bili-grid" id="bili-search-results"></div>
+                    <div id="bili-search-state"></div>
+                    <button class="btn btn-sm btn-block" id="btn-bili-search-more" type="button"
+                            hidden data-i18n="bili.load_more"></button>
+                </div>
 
                 <!-- 我的收藏：收藏夹 / 订阅的合集 / 追的番剧 -->
                 <div id="bili-favorites" hidden>
@@ -692,6 +719,12 @@
                 <!-- 发现 -->
                 <div id="pixiv-seg-discover">
                     <p class="page-hint" data-i18n="pixiv.discover_hint"></p>
+                    <div class="pixiv-discover-bar">
+                        <span class="muted" id="pixiv-discover-count"></span>
+                        <button class="btn btn-sm btn-secondary" type="button"
+                                id="btn-pixiv-discover-shuffle"
+                                data-i18n="pixiv.discover_shuffle"></button>
+                    </div>
                     <div class="bili-grid" id="pixiv-discover-grid"></div>
                     <div class="page-state" id="pixiv-discover-state"></div>
                     <button class="btn btn-secondary" type="button" id="btn-pixiv-discover-more"
@@ -714,8 +747,14 @@
                             <input type="search" id="pixiv-search-input" autocomplete="off" spellcheck="false"
                                    data-i18n-placeholder="pixiv.search_placeholder">
                         </div>
+                        <select id="pixiv-search-kind" class="select">
+                            <option value="artworks" data-i18n="search.pixiv_kind_all"></option>
+                            <option value="illustrations" data-i18n="search.pixiv_kind_illust"></option>
+                            <option value="manga" data-i18n="search.pixiv_kind_manga"></option>
+                        </select>
                         <select id="pixiv-search-order" class="select">
                             <option value="date_d" data-i18n="pixiv.order_new"></option>
+                            <option value="popular_d" data-i18n="search.pixiv_order_popular"></option>
                             <option value="date" data-i18n="pixiv.order_old"></option>
                         </select>
                         <button id="btn-pixiv-search" class="btn btn-primary" type="button"
@@ -1078,6 +1117,16 @@
                         </div>
                         <button id="btn-search" class="btn btn-primary" type="button"
                                 data-i18n="player.search_btn"></button>
+                    </div>
+                    <div class="filter-row source-search-kind" id="search-kind-row">
+                        <label class="sr-only" for="search-kind" data-i18n="player.search_kind"></label>
+                        <select id="search-kind" class="select">
+                            <option value="song" data-i18n="player.search_kind_song"></option>
+                            <option value="playlist" data-i18n="player.search_kind_playlist"></option>
+                            <option value="album" data-i18n="player.search_kind_album"></option>
+                            <option value="artist" data-i18n="player.search_kind_artist"></option>
+                            <option value="user" data-i18n="player.search_kind_user"></option>
+                        </select>
                     </div>
 
                     <nav class="source-tabs" id="source-tabs">
@@ -2868,6 +2917,16 @@
                     data-icon="close" aria-label="close"></button>
         </header>
         <div class="modal-body">
+            <div class="bili-folder-new">
+                <input class="input" id="bili-fav-new-title" type="text" maxlength="40"
+                       data-i18n-placeholder="bili.folder_create_title">
+                <label class="bili-folder-privacy">
+                    <input type="checkbox" id="bili-fav-new-private">
+                    <span data-i18n="bili.folder_private"></span>
+                </label>
+                <button class="btn btn-sm btn-primary" id="btn-bili-fav-create" type="button"
+                        data-i18n="bili.folder_create"></button>
+            </div>
             <div class="bili-fav-list" id="bili-fav-list"></div>
             <div class="bili-popover-hint" data-i18n="bili.favorite_multi_hint"></div>
         </div>

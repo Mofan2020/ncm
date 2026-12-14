@@ -546,21 +546,30 @@ class PixivBridge:
                 pass
 
     # ------------------------------------------------------------------ 读
-    def home(self) -> dict[str, Any]:
+    def home(self, refresh: bool = False) -> dict[str, Any]:
         """首页：推荐流。登录了就再给一条关注流的第一页。
 
         ``discover_error`` 是给界面看的：发现页空着的时候，得能说清是「没
         登录」「网络不通」还是「接口改了」，而不是只写一句「没有作品」。
+
+        ``refresh`` 是「换一批」：跳过缓存再要一次。发现流本来每次给的就是
+        随机一批，缓存只是为了减少请求，不该让换一批看起来没反应。
         """
         held: dict[str, str] = {}
+        # 发现流也遵守设置里的 R-18 开关：hide 时只要 safe，允许 R-18 时
+        # 才去要 all。以前这里写死默认 safe，设置开了也看不到。
+        mode = self._search_mode()
+        key = f"home|{mode}"
 
         def fetch() -> list[dict[str, Any]]:
-            works = self.client.discovery()
+            works = self.client.discovery(mode=mode)
             # 有作品但带话（比如兜底成排行榜）也要把话留下。
             held["error"] = str(getattr(self.client, "last_error", "") or "")
             return works
 
-        works = self._proxy(self._filter(self._cached("discovery", "home", fetch)))
+        if refresh:
+            self._drop("discovery", key)
+        works = self._proxy(self._filter(self._cached("discovery", key, fetch)))
         discover_error = held.get("error", "")
         if not works and not discover_error:
             discover_error = "发现页没有返回作品。"
@@ -584,7 +593,7 @@ class PixivBridge:
         """
         seen = {str(item) for item in (shown_ids or []) if str(item)}
         # 接口自己把 limit 封在 60，一次要满这个数，才有足够的“新”作品。
-        works = self.client.discovery(limit=60)
+        works = self.client.discovery(mode=self._search_mode(), limit=60)
         fresh = [work for work in works if str(work.get("id") or "") not in seen]
         return {"works": self._proxy(self._filter(fresh)),
                 "shown": len(seen) + len(fresh),

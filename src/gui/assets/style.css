@@ -488,6 +488,14 @@ input[type="range"]::-webkit-slider-thumb {
     min-height: 0;
 }
 .source-search { flex: 0 0 auto; }
+/* 搜索类型下拉：贴在搜索框下面，宽度跟着侧栏走。 */
+.source-search-kind { margin: 0 0 8px; }
+.source-search-kind .select { width: 100%; }
+/* 发现页顶部：已显示多少张，换一批。 */
+.pixiv-discover-bar {
+    display: flex; align-items: center; justify-content: space-between;
+    gap: 10px; margin: 4px 0 10px;
+}
 .source-tabs {
     display: flex; flex-wrap: wrap; gap: 4px; padding: 3px;
     border-radius: 999px; background: var(--sunken);

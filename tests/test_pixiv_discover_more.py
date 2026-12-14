@@ -124,3 +124,83 @@ def test_the_i18n_keys_the_new_buttons_use_exist() -> None:
         data = json.loads((ROOT / "src" / "i18n" / f"{name}.json").read_text(encoding="utf-8"))
         assert data["common"]["save"]
         assert data["pixiv"]["load_more"]
+        assert data["pixiv"]["discover_shuffle"]
+        assert data["pixiv"]["discover_count"]
+
+
+# ------------------------------------------------------- 发现页的两个新行为
+
+
+class _MemoryCache:
+    """只在内存里的缓存，测试不会碰到用户真实的那份。"""
+
+    def __init__(self) -> None:
+        self.data: dict[tuple[str, str], object] = {}
+
+    def get(self, kind: str, key: str):  # noqa: ANN201
+        return self.data.get((kind, key))
+
+    def set(self, kind: str, key: str, value: object, ttl: float) -> None:  # noqa: ANN001
+        self.data[(kind, key)] = value
+
+    def discard(self, kind: str, key: str) -> None:
+        self.data.pop((kind, key), None)
+
+
+def _guest_bridge(monkeypatch, works: list[dict],
+                  settings: object | None = None) -> tuple[PixivBridge, _FakeClient]:
+    client = _FakeClient(works)
+    session = type("S", (), {"client": client, "is_logged_in": False})()
+    bridge = PixivBridge(session=session, cache=_MemoryCache())
+    import src.config.settings as settings_module
+
+    chosen = settings or _FakeSettings()
+    monkeypatch.setattr(settings_module, "get_settings",
+                        lambda: type("S", (), {"pixiv": chosen})())
+    return bridge, client
+
+
+def test_discover_asks_for_safe_when_adult_content_is_hidden(monkeypatch) -> None:
+    """默认设置下发现流只要 safe：以前这里写死默认值，设置开了也不生效。"""
+    bridge, client = _guest_bridge(monkeypatch, [_work("1")])
+    bridge.home()
+    assert client.calls[-1]["mode"] == "safe"
+
+
+def test_discover_asks_for_all_when_the_account_allows_r18(monkeypatch) -> None:
+    class _R18Settings(_FakeSettings):
+        nsfw_mode = "show"
+        include_r18 = True
+
+    bridge, client = _guest_bridge(monkeypatch, [_work("1")], _R18Settings())
+    bridge.home()
+    assert client.calls[-1]["mode"] == "all"
+    # 「更多」也得用同一个模式，不然换一批又会退回 safe。
+    bridge.discover_more([])
+    assert client.calls[-1]["mode"] == "all"
+
+
+def test_shuffle_skips_the_discovery_cache(monkeypatch) -> None:
+    """「换一批」必须真的去问一次，不能把缓存里那批原样再画一遍。"""
+    bridge, client = _guest_bridge(monkeypatch, [_work("1")])
+    bridge.home()
+    calls = len(client.calls)
+    bridge.home()
+    assert len(client.calls) == calls, "普通进入应当吃缓存"
+    bridge.home(refresh=True)
+    assert len(client.calls) == calls + 1, "换一批应当跳过缓存"
+
+
+def test_the_page_has_a_shuffle_button() -> None:
+    assert 'id="btn-pixiv-discover-shuffle"' in HTML
+    assert "btn-pixiv-discover-shuffle" in PIXIV_JS
+    # 换一批是替换，不是追加。
+    assert "loadDiscover(true)" in PIXIV_JS
+    assert 'id="pixiv-discover-count"' in HTML
+
+
+def test_the_pixiv_search_has_a_kind_filter() -> None:
+    """Pixiv 的搜索类型下拉要和客户端认识的路由值一致。"""
+    assert 'id="pixiv-search-kind"' in HTML
+    assert 'value="illustrations"' in HTML
+    assert "pixiv_search(word, page, order, kind)" in PIXIV_JS

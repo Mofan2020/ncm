@@ -134,7 +134,7 @@ FILTERS: dict[str, list[dict[str, Any]]] = {
             "kind", "search.filter_kind", "artworks",
             [
                 _option("artworks", "search.pixiv_kind_all"),
-                _option("illust", "search.pixiv_kind_illust"),
+                _option("illustrations", "search.pixiv_kind_illust"),
                 _option("manga", "search.pixiv_kind_manga"),
             ],
         ),

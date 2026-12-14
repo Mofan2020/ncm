@@ -139,12 +139,23 @@ def test_bangumi_types_match_what_the_endpoint_takes():
 
 
 def test_pixiv_kinds_are_the_ones_the_client_accepts():
-    """Pixiv 的 kind 只有 artworks / illust / manga 三个。"""
+    """Pixiv 的 kind 必须是客户端真的能路由到对应接口的那几个。
+
+    以前这里写 ``illust``，而 ``PixivClient.search`` 的路由表里只有
+    ``illustrations`` —— 选「插画」会悄悄退回「全部作品」，界面看着有筛选、
+    实际什么都没筛。所以这里既要钉值，也要钉「值真的能路由」。
+    """
     items = {item["key"]: item for item in search_filters.FILTERS["pixiv"]}
     kinds = [option["value"] for option in items["kind"]["options"]]
-    assert kinds == ["artworks", "illust", "manga"], kinds
+    assert kinds == ["artworks", "illustrations", "manga"], kinds
     orders = [option["value"] for option in items["order"]["options"]]
     assert set(orders) <= {"date_d", "date", "popular_d"}, orders
+
+    source = (Path(__file__).resolve().parent.parent / "src" / "core" / "pixiv.py").read_text(
+        encoding="utf-8")
+    route_block = source.split("route = {", 1)[1].split("}.get(kind", 1)[0]
+    for kind in kinds:
+        assert f'"{kind}"' in route_block, f"PixivClient 不认识 kind={kind}"
 
 
 def test_the_dead_duration_filter_is_gone():

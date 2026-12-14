@@ -44,6 +44,8 @@ CHECKS = (
     ("check-jjwxc-reader-window.mjs", "the JJWXC reader window buttons"),
     ("check-settings-form.mjs", "the settings form"),
     ("check-combined-filters.mjs", "the per-platform filters of the search"),
+    ("check-combined-search.mjs", "the NetEase half of the combined search"),
+    ("check-source-search.mjs", "the per-platform search and the new folder picker"),
 )
 
 NODE = shutil.which("node")
