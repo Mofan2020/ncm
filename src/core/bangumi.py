@@ -179,6 +179,7 @@ class BangumiClient:
             if json_body is not None:
                 resp = self.session.post(url, json=json_body, timeout=self.timeout,
                                          verify=self.verify)
+                resp = self._retry_post_past_redirect(resp, json_body)
             else:
                 resp = self.session.get(url, params=params, timeout=self.timeout,
                                         verify=self.verify)
@@ -193,6 +194,35 @@ class BangumiClient:
         except Exception as exc:  # noqa: BLE001
             log.warning("bangumi 返回不是 JSON %s: %s", url, exc)
             return None
+
+    def _retry_post_past_redirect(self, resp: Any, body: dict[str, Any]) -> Any:
+        """A POST that was turned into a GET by a redirect is retried as POST.
+
+        ``api.bgm.lat`` answers 301 (to ``api.agm.lat``).  ``requests`` follows
+        a 301 with GET, so ``POST /v0/search/subjects`` became
+        ``GET /v0/search/subjects`` and the API answered 404: Bangumi search
+        was always empty, on every query.
+
+        The redirect target is read from the response history and the same
+        POST body is sent there once.  This keeps the configured mirror (the
+        user may need it to get past the GFW) and does not change the host.
+        """
+        if getattr(resp, "status_code", None) not in (404, 405):
+            return resp
+        for hop in getattr(resp, "history", None) or []:
+            if getattr(hop, "status_code", 0) not in (301, 302, 303, 307, 308):
+                continue
+            target = (getattr(hop, "headers", None) or {}).get("Location")
+            if not target:
+                continue
+            try:
+                retried = self.session.post(target, json=body, timeout=self.timeout,
+                                             verify=self.verify)
+            except Exception:  # noqa: BLE001 - keep the original response
+                return resp
+            if getattr(retried, "status_code", None) == 200:
+                return retried
+        return resp
 
     def _fallback_request(self, url: str, headers: dict[str, str],
                           timeout: float, verify: bool) -> Any:

@@ -4112,3 +4112,10 @@ headless Chromium 加载真的 ``desktop-lyrics.html``，短句量到 220px、�
 
 验证：``scripts/check-source-search.mjs`` 把 Bangumi 搜索也跑起来，断言
 ``search_bangumi("芙莉莲", 24, 3)`` 的参数原样到达、页面里有那个下拉。
+
+搜索本身还有一层坑：默认的 ``api.bgm.lat`` 现在 301 到 ``api.agm.lat``，
+而 ``requests`` 跟随 301 时会把 POST 改成 GET，``/v0/search/subjects``
+回 404。也就是说 Bangumi 搜索在这之前一直是空的，和类型参数无关。客户端
+现在从 ``response.history`` 里取 301 的 ``Location``，把同一份 JSON 再
+POST 一次，镜像照旧可用。实测 ``BangumiClient().search``：type=3 返回
+专辑（KODOKU），type=6 返回真人剧（孤独のグルメ）。

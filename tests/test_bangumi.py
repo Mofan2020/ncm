@@ -100,6 +100,40 @@ def test_search_without_keyword_makes_no_request():
     assert session.calls == []
 
 
+def test_a_redirected_post_is_retried_as_post():
+    """``api.bgm.lat`` 301s to ``api.agm.lat``, and requests follows with GET.
+
+    A GET on ``/v0/search/subjects`` is a 404, so every search through the
+    default mirror came back empty.  The client has to read the Location out
+    of the response history and send the same POST body there once.
+    """
+
+    class Hop:
+        status_code = 301
+        headers = {"Location": "https://api.agm.lat/v0/search/subjects"}
+
+    class RedirectedResponse(FakeResponse):
+        def __init__(self):
+            super().__init__({"code": 404}, status_code=404)
+            self.history = [Hop()]
+
+    class RetrySession(FakeSession):
+        def post(self, url, json=None, timeout=None, verify=True, headers=None):
+            self.calls.append((url, dict(json or {})))
+            if "api.bgm.lat" in url:
+                return RedirectedResponse()
+            return FakeResponse({"data": [{"id": 1, "name": "KODOKU",
+                                           "type": 3, "type_name": "音乐"}]})
+
+    session = RetrySession()
+    client = BangumiClient("https://api.bgm.lat", session=session, min_interval=0)
+    items = client.search("孤独", subject_type=3)
+    assert [item["name"] for item in items] == ["KODOKU"]
+    assert session.calls[0][0] == "https://api.bgm.lat/v0/search/subjects"
+    assert session.calls[1][0] == "https://api.agm.lat/v0/search/subjects"
+    assert session.calls[1][1] == {"keyword": "孤独", "filter": {"type": [3]}}
+
+
 def test_search_posts_the_keyword_and_type_filter():
     """搜索必须走 POST，且带上类型过滤。
 
