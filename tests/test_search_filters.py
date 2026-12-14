@@ -131,10 +131,15 @@ def test_the_source_labels_exist_too():
 
 
 def test_bangumi_types_match_what_the_endpoint_takes():
-    """番剧的类型值是 Bangumi 接口认的那几个：1 书 2 动画 3 real 4 游戏 6 音乐。"""
+    """番剧的类型值是 Bangumi 接口认的那几个：2 动画 1 书 4 游戏 3 音乐 6 三次元。
+
+    实测 ``POST /v0/search/subjects``：filter.type=[3] 回来的是专辑
+    （「孤独マテリアル」），[6] 回来的是真人剧（「孤独のグルメ」）。
+    以前这张表写反了，选「音乐」实际搜的是三次元。
+    """
     item = search_filters.FILTERS["bangumi"][0]
     values = [option["value"] for option in item["options"]]
-    assert values == ["2", "1", "4", "6", "3"], values
+    assert values == ["2", "1", "4", "3", "6"], values
     assert item["default"] == "2", "默认应该是动画"
 
 

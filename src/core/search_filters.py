@@ -116,8 +116,10 @@ FILTERS: dict[str, list[dict[str, Any]]] = {
                 _option(2, "search.bangumi_type_anime"),
                 _option(1, "search.bangumi_type_book"),
                 _option(4, "search.bangumi_type_game"),
-                _option(6, "search.bangumi_type_music"),
-                _option(3, "search.bangumi_type_real"),
+                # Bangumi 的编号：3 是音乐，6 是三次元。以前这里写反了，
+                # 选「音乐」实际请求的是真人剧，选「三次元」拿回来的是专辑。
+                _option(3, "search.bangumi_type_music"),
+                _option(6, "search.bangumi_type_real"),
             ],
         ),
     ],

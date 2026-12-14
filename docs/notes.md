@@ -4096,3 +4096,19 @@ Python。这一步踩了三个坑：
 不是写只读属性」「窗口中心不动」「没有 vibrancy」「宽度是 max-content」；
 headless Chromium 加载真的 ``desktop-lyrics.html``，短句量到 220px、长句
 560px、300 个字符不横向溢出（scrollWidth 558 < 560）。
+
+### 十五、Bangumi 页的条目类型（v3.37.2）
+
+每个平台页的搜索都要有自己的筛选，Bangumi 页原来没有：``searchBangumi``
+把 ``subject_type`` 写死成 2（动画），书籍、游戏、音乐、三次元都搜不到。
+现在搜索框旁边有类型下拉，默认动画，换类型会用当前关键词重搜一次。
+
+顺带修了聚合搜索筛选表里的一个静默错：``search_filters.py`` 写的是
+6=音乐、3=三次元，而 Bangumi 的编号是 3=音乐、6=三次元。实测
+``POST /v0/search/subjects``，``filter.type=[3]`` 回来的是专辑
+（「孤独マテリアル」），``[6]`` 回来的是真人剧（「孤独のグルメ」）。
+以前选「音乐」实际请求的是真人剧，选「三次元」拿回来的是专辑，界面上完全
+看不出来。``tests/test_search_filters.py`` 改成钉真实编号。
+
+验证：``scripts/check-source-search.mjs`` 把 Bangumi 搜索也跑起来，断言
+``search_bangumi("芙莉莲", 24, 3)`` 的参数原样到达、页面里有那个下拉。

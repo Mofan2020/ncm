@@ -242,7 +242,7 @@ class BangumiClient:
         limit: int = 20,
         offset: int = 0,
     ) -> list[dict[str, Any]]:
-        """搜条目。``subject_type``：2=动画，1=书籍，4=游戏，6=音乐，3=real。
+        """搜条目。``subject_type``：2=动画，1=书籍，4=游戏，3=音乐，6=三次元。
 
         **这里用的是 ``POST /v0/search/subjects``**，不是 ``GET
         /v0/subjects?keyword=``。后者那个 keyword 参数**根本不起作用**——

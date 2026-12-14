@@ -531,6 +531,15 @@
                                    autocomplete="off" spellcheck="false"
                                    data-i18n-placeholder="bangumi.search_placeholder">
                         </div>
+                        <label class="sr-only" for="bangumi-search-type"
+                               data-i18n="search.filter_bangumi_type"></label>
+                        <select id="bangumi-search-type" class="select">
+                            <option value="2" data-i18n="search.bangumi_type_anime" selected></option>
+                            <option value="1" data-i18n="search.bangumi_type_book"></option>
+                            <option value="4" data-i18n="search.bangumi_type_game"></option>
+                            <option value="3" data-i18n="search.bangumi_type_music"></option>
+                            <option value="6" data-i18n="search.bangumi_type_real"></option>
+                        </select>
                         <button id="btn-bangumi-search" class="btn btn-primary" type="button"
                                 data-i18n="bangumi.tab_search"></button>
                     </div>

@@ -269,6 +269,18 @@ const harness = `
         results.biliSecondCall = biliCalls[1] || null;
         results.biliItemsAfterMore = biliSection.search.items.length;
 
+        /* ---------------- 4) Bangumi 页搜索的条目类型 -------------------- */
+        const bgmCalls = [];
+        state.api.search_bangumi = async (word, limit, type) => {
+            bgmCalls.push({word: word, limit: limit, type: type});
+            return {success: true, items: []};
+        };
+        document.getElementById('bangumi-search-input').value = '芙莉莲';
+        document.getElementById('bangumi-search-type').value = '3';
+        bangumiState.keyword = '芙莉莲';
+        await searchBangumi(true);
+        results.bgmCall = bgmCalls[0] || null;
+
         globalThis.__results = results;
     })();
 `;
@@ -329,6 +341,13 @@ check('「更多」请求第 2 页', r.biliSecondCall && r.biliSecondCall.page =
     JSON.stringify(r.biliSecondCall));
 check('「更多」是接在后面而不是替换', r.biliItemsAfterMore === 2,
     String(r.biliItemsAfterMore));
+
+check('Bangumi 搜索把关键词和条目类型交给后端',
+    r.bgmCall && r.bgmCall.word === '芙莉莲' && r.bgmCall.type === 3,
+    JSON.stringify(r.bgmCall));
+check('Bangumi 页有类型筛选',
+    html.indexOf('id="bangumi-search-type"') >= 0
+    && html.indexOf('value="3"') >= 0 && html.indexOf('value="6"') >= 0);
 
 check('B站页有搜索标签与面板',
     html.indexOf('data-tab="search"') >= 0 && html.indexOf('id="bili-search"') >= 0);

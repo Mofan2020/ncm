@@ -15802,6 +15802,14 @@ function setBangumiTab(tab) {
     if (bangumiState.tab === 'source') loadBangumiSource();
 }
 
+/** 搜番剧用哪个条目类型；和聚合搜索的筛选表共用一套 Bangumi 编号。 */
+function bangumiSearchType() {
+    const select = document.getElementById('bangumi-search-type');
+    const value = select ? Number(select.value) : 2;
+    // 1 书 2 动画 3 音乐 4 游戏 6 三次元；不认识的一律按动画。
+    return [1, 2, 3, 4, 6].indexOf(value) >= 0 ? value : 2;
+}
+
 /** 搜番剧。 */
 async function searchBangumi(force) {
     const keyword = String(bangumiState.keyword || '').trim();
@@ -15821,7 +15829,7 @@ async function searchBangumi(force) {
     bangumiState.error = '';
     renderBangumiResults();
     try {
-        const result = await state.api.search_bangumi(keyword, 24, 2);
+        const result = await state.api.search_bangumi(keyword, 24, bangumiSearchType());
         if (result && result.success) {
             bangumiState.results = result.items || [];
         } else {
@@ -16630,6 +16638,13 @@ function bindBangumiFeatures() {
             if (event.key !== 'Enter') return;
             bangumiState.keyword = input.value || '';
             searchBangumi(true);
+        });
+    }
+    const typeSelect = document.getElementById('bangumi-search-type');
+    if (typeSelect) {
+        // 换了条目类型就重新搜一次，不然下拉框选着书籍、下面是动画。
+        typeSelect.addEventListener('change', () => {
+            if (String(bangumiState.keyword || '').trim()) searchBangumi(true);
         });
     }
     const refresh = document.getElementById('btn-bangumi-refresh');
