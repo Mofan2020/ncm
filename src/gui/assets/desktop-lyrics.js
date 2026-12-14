@@ -26,6 +26,7 @@
         },
         drag: { active: false, startX: 0, startY: 0, windowX: 0, windowY: 0 },
         hidden: false,
+        reportedWidth: 0,
         reportedHeight: 0
     };
 
@@ -51,6 +52,33 @@
             next: root.querySelector('.lyric-next'),
             translation: root.querySelector('.lyric-translation'),
         };
+    }
+
+    /** The pywebview API, or null in a plain browser tab. */
+    function nativeApi() {
+        return (window.pywebview && window.pywebview.api) || null;
+    }
+
+    /**
+     * The native window is ready.
+     *
+     * pywebview injects its API after the page load event, so the first
+     * measurement in init() may have been skipped.  Measure again here.
+     *
+     * Old builds persisted the card's left/top *inside* a fixed window.
+     * The window now follows the card, so those offsets would push the card
+     * off-centre (and could put it half outside the window).  Clear them;
+     * the window's own position is what easy_drag moves.
+     */
+    function onNativeReady() {
+        const win = elements.window;
+        if (win) {
+            win.style.left = '';
+            win.style.top = '';
+            win.style.transform = '';
+            win.style.bottom = '';
+        }
+        reportContentSize();
     }
 
     // Initialize from URL params or localStorage
@@ -90,7 +118,7 @@
         }
         applyBackgroundMode(s.background);
         applyTextStyle(s.textStyle);
-        reportContentHeight();
+        reportContentSize();
     }
 
     /**
@@ -105,42 +133,47 @@
      * stays readable over a bright wallpaper; 'none' is the "pure text" mode.
      */
     /**
-     * Tell the backend how tall the window has to be for this content.
+     * Tell the backend how big the overlay has to be for this lyric card.
      *
-     * The window is created at a fixed 120 px, but the content grows with
-     * the font size (112 px at 18 px, 159 px at 28 px).  A window that is
-     * too short clips the text -- and because the bubble was anchored at the
-     * bottom, the clipped part was the *top* line.
+     * The window used to be created at a fixed 600x120 and never changed:
+     * the old code assigned ``window.height`` in Python, but pywebview's
+     * Window.height is a read-only property, so the assignment was silently
+     * ignored.  A 468 px card inside a 600 px window left a dark band on
+     * every side -- the "black border".
      *
-     * The height is measured from the DOM and pushed to the backend, which
-     * resizes the native window.  Failure is ignored: the window still
-     * works, it is just a bit tight.
+     * Both dimensions are measured now.  The card is width: max-content
+     * (220-560 px), so a short line gets a short card and a long line wraps
+     * instead of growing forever.  The +24 px is a transparent halo for the
+     * card shadow; the window is sized around the card, not around the text.
      */
-    function reportContentHeight() {
+    function reportContentSize() {
         const content = elements.content;
         if (!content) return;
         // Measure after the browser has laid the new text out: reading the
-        // box in the same tick as the DOM change gives the *old* height,
+        // box in the same tick as the DOM change gives the *old* size,
         // which is how the window ended up a frame behind the lyrics.
         const measure = () => {
-            // The wrapper is centred in the window, so the space above it
-            // is (height - content) / 2.  The drag handle reaches 10px
-            // above the wrapper, so the window needs 20px of slack or the
-            // handle gets clipped in half.
-            const height = Math.ceil(content.getBoundingClientRect().height) + 24;
-            if (!height || height === state.reportedHeight) return;
+            // offsetWidth/Height, not getBoundingClientRect(): the card is
+            // scaled to 0.97 while hidden, and the client rect would report
+            // the shrunken size.  The window would then be too small when
+            // the lyrics come back.
+            const width = content.offsetWidth + 24;
+            const height = content.offsetHeight + 24;
+            if (!width || !height) return;
+            if (width === state.reportedWidth && height === state.reportedHeight) return;
+            state.reportedWidth = width;
             state.reportedHeight = height;
             try {
                 if (window.pywebview && window.pywebview.api &&
                     window.pywebview.api.resize_desktop_lyrics) {
-                    window.pywebview.api.resize_desktop_lyrics(height);
+                    window.pywebview.api.resize_desktop_lyrics(width, height);
                 }
             } catch (e) { /* ignore */ }
         };
         // Both, on purpose: the frame callback measures after layout (the
         // accurate value), the timer covers the case where frames stop
         // being delivered (an occluded window), where the overlay would
-        // otherwise keep its initial height and clip the lyrics.
+        // otherwise keep its initial size and clip the lyrics.
         requestAnimationFrame(measure);
         setTimeout(measure, 0);
     }
@@ -227,6 +260,11 @@
                 e.preventDefault();
                 return;
             }
+            // In the pywebview window, `easy_drag` already moves the native
+            // window.  Moving the card inside it as well would split the
+            // motion between the two (and the card is clamped to a viewport
+            // that is now exactly its own size, so it would not move at all).
+            if (nativeApi() && nativeApi().resize_desktop_lyrics) return;
             state.drag.active = true;
             state.drag.startX = e.clientX;
             state.drag.startY = e.clientY;
@@ -266,6 +304,11 @@
 
         // Touch support
         handle.addEventListener('touchstart', (e) => {
+            if (state.hidden) {
+                setVisibility(true);
+                return;
+            }
+            if (nativeApi() && nativeApi().resize_desktop_lyrics) return;
             const touch = e.touches[0];
             state.drag.active = true;
             state.drag.startX = touch.clientX;
@@ -435,11 +478,10 @@
 
         updateLyricsIndex(state.currentIndex);
 
-        // The content just grew (or shrank): the native window has to
-        // follow.  Without this the overlay kept its initial height and
-        // the lyrics were cut off -- the window is 120 px, but the content
-        // is 112 px at 18 px and 196 px at 36 px.
-        reportContentHeight();
+        // The card just changed size: the native window has to follow it in
+        // both directions, otherwise the leftover window area shows up as a
+        // dark band around the lyrics.
+        reportContentSize();
     }
 
     function updateLyricsIndex(index) {
@@ -574,6 +616,11 @@
     window.addEventListener('beforeunload', () => {
         sendToMain({ type: 'closed' });
     });
+
+    // pywebview injects its API after the load event, so the initial
+    // measurement can run before `resize_desktop_lyrics` exists.  Measure
+    // once more when the bridge is ready.
+    window.addEventListener('pywebviewready', onNativeReady);
 
     // Initialize
     if (document.readyState === 'loading') {

@@ -241,7 +241,7 @@ def test_the_height_report_survives_a_stalled_frame_loop():
     """The overlay used to rely on requestAnimationFrame alone; frames stop
     being delivered when the window is occluded."""
     overlay = (ASSETS / "desktop-lyrics.js").read_text(encoding="utf-8")
-    body = overlay[overlay.index("function reportContentHeight"):]
+    body = overlay[overlay.index("function reportContentSize"):]
     body = body[:body.index("\n    function ", 10)]
     assert "requestAnimationFrame" in body
     assert "setTimeout" in body, (

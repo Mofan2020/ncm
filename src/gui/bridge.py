@@ -4224,7 +4224,14 @@ class GuiBridge:
             # "#" starts the URL fragment -- the overlay then saw
             # ``?fontSize=18&color=`` plus a hash of the remaining settings,
             # silently losing the colour, the opacity and showTranslation.
+            #
+            # `v` busts the WebView's cached copy of the HTML/JS after an
+            # update: the window's size logic lives in those two files, and a
+            # cached old copy would keep drawing the old fixed-size frame.
+            from src.version import __version__
+
             query = urlencode({
+                "v": __version__,
                 "fontSize": font_size,
                 "color": color,
                 "opacity": opacity,
@@ -4252,16 +4259,23 @@ class GuiBridge:
             # rounded rectangle in that colour -- so the lyrics floated in a
             # white slab with the dark card inside it.  ``transparent`` makes
             # the window background clear and lets the WebView composite
-            # over the desktop, and ``vibrancy`` puts the system material
-            # (the translucent grey panel macOS uses for floating windows)
-            # behind the content.
+            # over the desktop.
+            #
+            # No ``vibrancy`` here on purpose.  It adds an NSVisualEffectView
+            # that fills the *whole* window below the webview; with a card
+            # narrower and shorter than the window that material showed up as
+            # a dark slab around the lyrics -- the black border.  The card
+            # already draws its own glass (gradient + hairline + shadow), so
+            # the window only has to be clear.
             self._desktop_lyrics_window = self._webview_module.create_window(
                 title="Desktop Lyrics",
                 url=url,
                 js_api=self,
-                width=600,
+                # The overlay measures itself and resizes to the card on the
+                # first lyric line; this is just a sane window to start from.
+                width=360,
                 height=120,
-                min_size=(300, 80),
+                min_size=(220, 96),
                 resizable=True,
                 frameless=True,
                 easy_drag=True,
@@ -4274,7 +4288,6 @@ class GuiBridge:
                 # with transparent=True the backend forces it to 0 and
                 # clears the window background itself.
                 background_color="#000000",
-                vibrancy=True,
             )
 
             # Store reference to this bridge for the desktop lyrics window
@@ -4575,30 +4588,48 @@ class GuiBridge:
             self.logger.debug("desktop lyrics push failed: %s", exc)
             return {"success": False, "reason": str(exc)}
 
-    def resize_desktop_lyrics(self, height: int) -> dict[str, Any]:
-        """Grow the overlay window so the lyric text is not clipped.
+    def resize_desktop_lyrics(self, width: int, height: int) -> dict[str, Any]:
+        """Fit the overlay window around the lyric card.
 
-        The window is created at a fixed height, but the content inside it
-        scales with the font size.  A window that is too short clips the
-        text, and because the bubble was anchored at the bottom the clipped
-        part was the top line -- the lyrics looked "too high" and cut off.
-        The overlay measures its own content and asks for the height it
-        needs.
+        The card measures itself and reports both dimensions; this resizes
+        the native window to that size plus a 12 px halo on every side.
+
+        Two things the previous version got wrong:
+
+        * It only reported a height, and set it with ``target.height = h``.
+          pywebview's ``Window.height`` is a read-only property, so that
+          assignment created an unused attribute and the window never
+          changed size.  The card stayed 468 px wide inside a fixed 600 px
+          window -- the leftover window background is the black border.
+        * Even with a real setter, keeping the top-left corner fixed makes
+          the card crawl across the desktop as lines get longer.  The window
+          is resized and then moved so its centre stays where it was.
         """
         target = self._desktop_lyrics_window
         if target is None:
             return {"success": False, "reason": "desktop_lyrics_window_closed"}
         try:
-            # The card is a fixed 468 px wide, so a long line at a large font
-            # size wraps to several rows: at 36 px the content is 381 px tall.
-            # A 400 px ceiling clipped the last row, so the cap follows the
-            # font size range (10-36 px) instead.
-            wanted = max(80, min(600, int(height)))
-            current = getattr(target, "height", None)
-            if current is None or int(current) == wanted:
-                return {"success": True, "height": wanted}
-            target.height = wanted
-            return {"success": True, "height": wanted}
+            from webview.window import FixPoint
+
+            # The card is 220-560 px wide and its height follows the font
+            # size and line count (about 90-640 px).  The extra 24 px is the
+            # transparent halo the JS already added for the shadow.
+            wanted_w = max(220, min(680, int(width)))
+            wanted_h = max(96, min(640, int(height)))
+            old_w = int(target.width)
+            old_h = int(target.height)
+            old_x = int(target.x)
+            old_y = int(target.y)
+            if old_w == wanted_w and old_h == wanted_h:
+                return {"success": True, "width": wanted_w, "height": wanted_h}
+            target.resize(wanted_w, wanted_h, FixPoint.NORTH | FixPoint.WEST)
+            # ``move`` takes a top-left origin; shift by half the difference
+            # so the window (and the card centred in it) stays in place.
+            target.move(
+                old_x + (old_w - wanted_w) // 2,
+                old_y + (old_h - wanted_h) // 2,
+            )
+            return {"success": True, "width": wanted_w, "height": wanted_h}
         except Exception as exc:
             self.logger.debug("desktop lyrics resize failed: %s", exc)
             return {"success": False, "reason": str(exc)}

@@ -4055,3 +4055,44 @@ Python。这一步踩了三个坑：
 参数与翻页原样到位）。把「建完勾上」改成 ``false`` 的副本跑，脚本退 1，
 两条断言红。``check-combined-search.mjs`` 补了 ``navigator`` 桩之后也接进
 ``tests/test_node_checks.py``。
+
+### 十四、桌面歌词窗口的黑边（v3.37.1）
+
+现象：浮窗四周有一圈深色底，卡片像被塞在一个更大的黑色窗口里。
+
+三个原因叠在一起：
+
+1. ``create_window`` 同时传了 ``transparent=True`` 和 ``vibrancy=True``。
+   pywebview 的 vibrancy 会在 webview 下面铺一个 NSVisualEffectView，尺寸
+   是**整个窗口**。卡片比窗口小一圈，这层系统材质就从四周露出来，看起来
+   就是黑边。歌词卡片自己已经有渐变、描边和阴影，不需要系统材质；去掉
+   ``vibrancy`` 之后窗口只负责透明。
+2. 窗口尺寸从来没生效过。旧代码写 ``target.height = wanted``，而
+   pywebview 的 ``Window.height`` 是只读属性（``window.py`` 里只有
+   getter），这句只是给对象挂了一个没人读的属性。窗口一直停在创建时的
+   600×120，卡片实际只有 468 宽，左右各剩 66px 的窗口背景。现在走
+   ``Window.resize(width, height, FixPoint)``，宽高一起设。
+3. 宽度写死 468px，窗口却要跟着「文字长度」走。卡片改成
+   ``width: max-content``，上下限 220–560px：短句收窄，长句到 560 换行。
+   用 max-content 而不是 fit-content，是因为 fit-content 会把当前视口宽度
+   当可用空间，窗口一缩卡片就不肯再缩，两者互相追着变小。
+
+窗口缩放后以中心为基准：``resize`` 默认固定左上角，卡片会在桌面上往右下
+爬。按 ``(旧尺寸-新尺寸)/2`` 把窗口挪回去，歌词换行时中心不动。
+
+顺带两件相关的：
+
+* pywebview 的 API 在 load 事件之后才注入，init 时量尺寸会静默跳过；
+  监听 ``pywebviewready`` 再量一次。
+* 原生窗口用 ``easy_drag`` 拖动，页面里那套 ``left/top`` 拖拽是给浏览器
+  fallback 用的。窗口现在正好是卡片大小，页面里再挪一次只会让卡片和窗口
+  各走一半，所以在原生 API 存在时跳过；旧的 ``localStorage`` 位置也会把
+  卡片顶偏，原生模式下清掉。
+
+选窗口 URL 加了 ``?v=<版本号>``：尺寸逻辑在 HTML/JS 里，WebView 缓存住旧
+文件就会继续画旧的黑框。
+
+验证：``tests/test_desktop_lyrics_style.py`` 钉住「调 ``Window.resize`` 而
+不是写只读属性」「窗口中心不动」「没有 vibrancy」「宽度是 max-content」；
+headless Chromium 加载真的 ``desktop-lyrics.html``，短句量到 220px、长句
+560px、300 个字符不横向溢出（scrollWidth 558 < 560）。

@@ -20,50 +20,65 @@ def overlay_html() -> str:
 
 
 # ------------------------------------------------------------------- height
-def test_the_height_is_reported_after_the_lyrics_are_rendered(overlay_js):
-    """The window must grow *after* the text arrives, not only at startup.
+def test_the_size_is_reported_after_the_lyrics_are_rendered(overlay_js):
+    """The window must follow *after* the text arrives, not only at startup.
 
     The content is 112 px at 18 px and 196 px at 36 px, but the native
-    window is created at 120 px.  Reporting the height only once at
-    startup left every larger font size clipped.
+    window is created at 120 px.  Reporting the size only once at startup
+    left every larger font size clipped, and the fixed 600 px width left a
+    dark band around the card.
     """
     render = overlay_js[overlay_js.index("function renderLyricLines"):
                         overlay_js.index("function updateLyricsIndex")]
-    assert "reportContentHeight()" in render, (
-        "renderLyricLines must ask for a taller window once the lyrics are in")
+    assert "reportContentSize()" in render, (
+        "renderLyricLines must ask for a window that fits once the lyrics are in")
 
 
-def test_the_height_is_measured_after_the_layout(overlay_js):
-    """Reading the box in the same tick as the DOM change gives the old height."""
-    body = overlay_js[overlay_js.index("function reportContentHeight"):
+def test_the_size_is_measured_after_the_layout(overlay_js):
+    """Reading the box in the same tick as the DOM change gives the old size."""
+    body = overlay_js[overlay_js.index("function reportContentSize"):
                       overlay_js.index("function applyTextStyle")]
     assert "requestAnimationFrame" in body, (
-        "the height must be measured on the next frame, not in the same tick")
+        "the size must be measured on the next frame, not in the same tick")
 
 
 def test_the_resize_call_reaches_the_backend(overlay_js):
     assert "resize_desktop_lyrics" in overlay_js
+    assert "resize_desktop_lyrics(width, height)" in overlay_js, (
+        "both dimensions have to travel; a height-only window keeps the "
+        "fixed width and its side bands")
 
 
-def test_the_window_leaves_room_for_the_drag_handle(overlay_js):
-    """The handle sits 10px above the bubble; the window must fit it.
-
-    The bubble is centred in the window, so the slack above it is
-    ``(height - content) / 2``.  The handle needs 10px of it, so the
-    window has to be at least 20px taller than the content.
-    """
-    body = overlay_js[overlay_js.index("function reportContentHeight"):
+def test_the_window_leaves_room_for_the_drag_handle_and_the_shadow(overlay_js):
+    """The window is the card plus a 12px transparent halo on each side."""
+    body = overlay_js[overlay_js.index("function reportContentSize"):
                       overlay_js.index("function applyTextStyle")]
     assert "+ 24" in body, (
-        "the reported height must leave room for the drag handle")
+        "the reported size must leave room for the shadow/handle halo")
 
 
-def test_the_lyrics_fit_inside_the_reported_height(overlay_js):
-    """The content must not be taller than the window that was asked for."""
-    body = overlay_js[overlay_js.index("function reportContentHeight"):
+def test_the_lyrics_fit_inside_the_reported_size(overlay_js):
+    """The content must not be bigger than the window that was asked for."""
+    body = overlay_js[overlay_js.index("function reportContentSize"):
                       overlay_js.index("function applyTextStyle")]
-    assert "getBoundingClientRect().height" in body
-    assert "Math.ceil" in body
+    # offsetWidth/Height, not the client rect: the hidden card is scaled to
+    # 0.97, and a scaled measurement would shrink the window too.
+    assert "content.offsetWidth" in body
+    assert "content.offsetHeight" in body
+    assert "getBoundingClientRect().width" not in body
+
+
+def test_the_card_width_follows_the_longest_line(overlay_html):
+    """The width is intrinsic, clamped: short lines shrink, long lines wrap.
+
+    ``fit-content`` would stretch a short line to the current viewport and
+    the window could never shrink back; ``max-content`` is independent of
+    the viewport, which is what makes the resize loop stable.
+    """
+    assert "width: max-content" in overlay_html
+    assert "--dl-max-width: 560px" in overlay_html
+    assert "--dl-min-width: 220px" in overlay_html
+    assert "--dl-width: 468px" not in overlay_html
 
 
 # --------------------------------------------------------------- text styles
@@ -187,6 +202,47 @@ def test_the_overlay_window_is_transparent(bridge):
 
     assert captured.get("transparent") is True, captured
     assert captured.get("background_color") == "#000000", captured
+    # vibrancy paints an NSVisualEffectView across the whole window; it is
+    # the dark slab that showed around the card.
+    assert captured.get("vibrancy") is not True, captured
+
+
+def test_the_window_is_resized_through_the_api(bridge):
+    """pywebview's Window.width/height are read-only properties.
+
+    The old code did ``target.height = wanted``; that only created an unused
+    attribute, the window stayed at its creation size and the card floated
+    inside a dark frame.  The resize must go through ``Window.resize``.
+    """
+    calls: dict = {}
+
+    class FakeWindow:
+        width = 600
+        height = 120
+        x = 100
+        y = 100
+
+        def resize(self, width, height, fix_point=None):
+            calls["resize"] = (width, height)
+
+        def move(self, x, y):
+            calls["move"] = (x, y)
+
+    bridge._desktop_lyrics_window = FakeWindow()
+    result = bridge.resize_desktop_lyrics(400, 200)
+    assert result["success"] is True
+    assert calls["resize"] == (400, 200)
+    # Centre stays at (400, 160): 100 + (600-400)/2, 100 + (120-200)/2.
+    assert calls["move"] == (200, 60)
+
+
+def test_the_resize_does_not_assign_a_read_only_property():
+    source = (ROOT / "src" / "gui" / "bridge.py").read_text(encoding="utf-8")
+    start = source.index("def resize_desktop_lyrics")
+    end = source.index("def update_desktop_lyrics_settings", start)
+    body = source[start:end]
+    assert "target.resize(" in body
+    assert "target.height = wanted" not in body
 
 
 def test_the_overlay_colour_is_one_pywebview_accepts():
