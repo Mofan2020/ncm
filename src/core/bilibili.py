@@ -3398,25 +3398,14 @@ class BiliClient:
             if payload.get("code") != 0:
                 result["message"] = _error_message(payload, "评论加载失败")
                 return result
-            data = payload.get("data") if isinstance(payload.get("data"), dict) else {}
+            raw_data = payload.get("data")
+            data: dict[str, Any] = raw_data if isinstance(raw_data, dict) else {}
             replies = data.get("replies")
             replies = replies if isinstance(replies, list) else []
             items = [self._from_reply(item, owner_mid) for item in replies if isinstance(item, dict)]
-            # 置顶评论也是主楼评论，放在最前面；同一条不重复出现。
-            tops = data.get("top_replies")
-            tops = tops if isinstance(tops, list) else []
-            seen = {item["rpid"] for item in items}
-            pinned = []
-            for item in tops:
-                if not isinstance(item, dict):
-                    continue
-                entry = self._from_reply(item, owner_mid)
-                if not entry["rpid"] or entry["rpid"] in seen:
-                    continue
-                seen.add(entry["rpid"])
-                pinned.append(entry)
-            items = pinned + items
-            cursor_data = data.get("cursor") if isinstance(data.get("cursor"), dict) else {}
+            items = self._with_pinned(data, items, owner_mid)
+            raw_cursor = data.get("cursor")
+            cursor_data: dict[str, Any] = raw_cursor if isinstance(raw_cursor, dict) else {}
             # 下一页的游标存起来，下一次翻页直接用。
             # _pagination_value 现在要整个 cursor 对象，从 pagination_reply.next_offset 取值。
             next_cursor = _pagination_value(cursor_data)
@@ -3492,11 +3481,73 @@ class BiliClient:
             self._comment_cursors = cache
         return cache
 
+    def _with_pinned(
+        self,
+        data: dict[str, Any],
+        items: list[dict[str, Any]],
+        owner_mid: str,
+    ) -> list[dict[str, Any]]:
+        """把置顶评论挑出来排在最前，再按「置顶 > 自己的 > 其他」排序。
+
+        B站有两份置顶数据：``data.top`` 下的 ``upper``（UP 主置顶）与
+        ``admin``（管理员置顶），以及 ``data.top_replies`` 列表。两份常常是
+        同一条评论，所以按 rpid 去重；同一条评论已经出现在 ``replies`` 里时
+        只给它补上 ``pinned``，不再重复放一遍。
+        """
+        by_rpid = {item["rpid"]: item for item in items if item.get("rpid")}
+        raw_upper = data.get("upper")
+        upper: dict[str, Any] = raw_upper if isinstance(raw_upper, dict) else {}
+        up_mid = str(upper.get("mid") or "")
+        raw_top = data.get("top")
+        top: dict[str, Any] = raw_top if isinstance(raw_top, dict) else {}
+        candidates: list[tuple[dict[str, Any], bool | None]] = []
+        for key in ("upper", "admin"):
+            raw = top.get(key)
+            if isinstance(raw, dict):
+                candidates.append((raw, True))
+        tops = data.get("top_replies")
+        if isinstance(tops, list):
+            for raw in tops:
+                if isinstance(raw, dict):
+                    candidates.append((raw, None))
+        front: list[dict[str, Any]] = []
+        seen: set[str] = set()
+        for raw, force in candidates:
+            entry = self._from_reply(raw, owner_mid)
+            rpid = entry["rpid"]
+            if not rpid or rpid in seen:
+                continue
+            if force is True:
+                entry["pinned"] = True
+            elif force is None:
+                # ``top_replies`` 本身就是置顶列表；老数据可能没带
+                # ``reply_control``，按置顶算。带了 ``is_up_top`` 的看它给的。
+                if not isinstance(raw.get("reply_control"), dict):
+                    entry["pinned"] = True
+                if up_mid and entry["mid"] == up_mid:
+                    entry["pinned"] = True
+            seen.add(rpid)
+            if rpid in by_rpid:
+                if entry["pinned"]:
+                    by_rpid[rpid]["pinned"] = True
+                continue
+            front.append(entry)
+        merged = front + items
+        # 稳定排序：同一档里保持接口原来的顺序。
+        merged.sort(key=lambda entry: (
+            0 if entry.get("pinned") else (1 if entry.get("is_owner") else 2)
+        ))
+        return merged
+
     def _from_reply(self, reply: dict[str, Any], owner_mid: str) -> dict[str, Any]:
         """把一条评论（含子评论）归一化成前端要的样子。"""
-        member = reply.get("member") if isinstance(reply.get("member"), dict) else {}
-        content = reply.get("content") if isinstance(reply.get("content"), dict) else {}
-        mid = str(reply.get("mid") or "")
+        raw_member = reply.get("member")
+        member: dict[str, Any] = raw_member if isinstance(raw_member, dict) else {}
+        raw_content = reply.get("content")
+        content: dict[str, Any] = raw_content if isinstance(raw_content, dict) else {}
+        control = reply.get("reply_control")
+        control = control if isinstance(control, dict) else {}
+        mid = str(reply.get("mid") or member.get("mid") or "")
         children_raw = reply.get("replies")
         children_raw = children_raw if isinstance(children_raw, list) else []
         # 子评论最多留 3 条，多出来的前端用 reply_count 显示「查看全部 N 条回复」。
@@ -3518,6 +3569,8 @@ class BiliClient:
             "reply_count": _as_int(reply.get("rcount")),
             "ctime": _as_int(reply.get("ctime")),
             "location": str(reply.get("location") or ""),
+            # 置顶标签只给 UP 主置顶和管理员置顶，``reply_control`` 里写着。
+            "pinned": bool(control.get("is_up_top") or control.get("is_admin_top")),
             "is_owner": bool(owner_mid) and mid == owner_mid,
             # root 是这条评论所属的主楼，parent 是它直接回的那条。
             # 两条都是字符串，"0" 表示没有。
@@ -3582,6 +3635,17 @@ class BiliClient:
             result["success"] = True
             result["rpid"] = str(reply.get("rpid") or reply.get("id_str") or "")
             result["message"] = "回复已发布" if parent else "评论已发布"
+            if reply:
+                # 刚发的这条是当前账号自己的评论，前端会把它放在顶部；
+                # 服务端回的是完整条目时顺手带回去，不必再等下一次翻页。
+                owner_mid = str(self._cookie.get("DedeUserID") or "") or self._self_mid()
+                comment = self._from_reply(reply, owner_mid)
+                comment["pinned"] = False
+                if owner_mid and not comment["mid"]:
+                    comment["mid"] = owner_mid
+                    comment["is_owner"] = True
+                if comment["rpid"]:
+                    result["comment"] = comment
             return result
         except Exception as exc:  # noqa: BLE001 - the UI must never see an exception
             log.warning("bilibili post_comment failed: %s", exc)

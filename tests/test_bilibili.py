@@ -2378,6 +2378,71 @@ def test_comments_normalises_the_items():
     assert result["items"][1]["is_owner"] is False
 
 
+def test_comments_puts_the_pinned_comment_then_own_then_the_rest():
+    """置顶评论排最前并带 pinned；当前账号自己的评论排第二；其余在后。"""
+    pinned = {
+        "rpid": 9301, "mid": 777,
+        "member": {"uname": "UP主", "avatar": "https://i0.hdslb.com/bfs/face/up.jpg"},
+        "content": {"message": "置顶公告"},
+        "reply_control": {"is_up_top": True},
+    }
+    own = {
+        "rpid": 9302, "mid": 12345678,
+        "member": {"uname": "测试用户", "avatar": "//i0.hdslb.com/bfs/face/me.jpg"},
+        "content": {"message": "我的评论"},
+    }
+    other = {
+        "rpid": 9303, "mid": 999,
+        "member": {"uname": "路人"},
+        "content": {"message": "普通评论"},
+    }
+    payload = {
+        "code": 0,
+        "data": {
+            # 接口顺序故意打乱：普通、自己、置顶。
+            "replies": [other, own, pinned],
+            "top_replies": [pinned],
+            "top": {"upper": pinned},
+            "upper": {"mid": 777},
+            "cursor": {"is_end": True, "pagination_reply": {}},
+        },
+    }
+    client, _ = make_reply_client({"/x/v2/reply/main": payload})
+    result = client.comments("BV1EHbhz6EHw")
+    assert [item["rpid"] for item in result["items"]] == ["9301", "9302", "9303"]
+    assert result["count"] == 3
+    assert result["items"][0]["pinned"] is True
+    assert result["items"][1]["is_owner"] is True
+    assert result["items"][1]["pinned"] is False
+    assert result["items"][2]["pinned"] is False
+    assert result["items"][2]["is_owner"] is False
+
+
+def test_comments_marks_a_pinned_comment_without_top_replies():
+    """top_replies 没给时，data.top.upper 也能认出 UP 主置顶。"""
+    top = {
+        "rpid": 9401, "mid": 55,
+        "member": {"uname": "UP主"},
+        "content": {"message": "置顶公告"},
+        "reply_control": {"is_up_top": True},
+    }
+    payload = {
+        "code": 0,
+        "data": {
+            "replies": [{"rpid": 9402, "mid": 999, "member": {"uname": "路人"},
+                         "content": {"message": "普通评论"}}],
+            "top": {"upper": top},
+            "upper": {"mid": 55},
+            "cursor": {"is_end": True, "pagination_reply": {}},
+        },
+    }
+    client, _ = make_reply_client({"/x/v2/reply/main": payload})
+    result = client.comments("BV1EHbhz6EHw")
+    assert result["items"][0]["rpid"] == "9401"
+    assert result["items"][0]["pinned"] is True
+    assert result["items"][1]["pinned"] is False
+
+
 def test_comments_keeps_at_most_three_children():
     """子评论多了前端只显示「查看全部 N 条回复」，所以这里只留 3 条。"""
     client, _ = make_reply_client({"/x/v2/reply/main": REPLY_PAYLOAD})
@@ -2484,6 +2549,28 @@ def test_post_comment_refuses_an_empty_body():
     assert result["success"] is False
     assert "空" in result["message"]
     assert session.calls == []
+
+
+def test_post_comment_returns_the_posted_comment_for_the_top():
+    """刚发的评论带回前端：放在顶部用，不会因为热评第一页没有它就不见了。"""
+    payload = {
+        "code": 0,
+        "data": {"reply": {
+            "rpid": 9999, "mid": 12345678, "ctime": 1755084000, "like": 0,
+            "member": {"mid": 12345678, "uname": "测试用户",
+                       "avatar": "//i0.hdslb.com/bfs/face/me.jpg"},
+            "content": {"message": "写得不错"},
+            "reply_control": {"is_up_top": True},
+        }},
+    }
+    client, _ = make_reply_client({"/x/v2/reply/add": payload})
+    result = client.post_comment("BV1EHbhz6EHw", "写得不错")
+    assert result["success"] is True
+    comment = result["comment"]
+    assert comment["rpid"] == "9999"
+    assert comment["content"] == "写得不错"
+    assert comment["is_owner"] is True
+    assert comment["pinned"] is False
 
 
 def test_post_comment_needs_a_signed_in_account():

@@ -157,6 +157,9 @@
         setLabel('bp-coin-one', 'bili.coin_one');
         setLabel('bp-coin-two', 'bili.coin_two');
         setLabel('bp-fav-title', 'bili.favorite_pick');
+        setPlaceholder('bp-fav-new-title', 'bili.folder_create_title');
+        setLabel('bp-fav-new-private-label', 'bili.folder_private');
+        setLabel('bp-fav-new-create', 'bili.folder_create');
         el('bp-close').textContent = '×';
         const closeTitle = label('bili.close_player');
         if (closeTitle) el('bp-close').setAttribute('title', closeTitle);
@@ -712,6 +715,12 @@
         name.className = 'bp-comment-name';
         name.textContent = comment.uname || '';
         head.appendChild(name);
+        if (comment.pinned) {
+            const pin = document.createElement('span');
+            pin.className = 'bp-comment-pin';
+            pin.textContent = t('bili.comment_pinned');
+            head.appendChild(pin);
+        }
         if (comment.level) {
             const level = document.createElement('span');
             level.className = 'bp-comment-level';
@@ -906,6 +915,20 @@
         renderReplyBar();
     }
 
+    /** Which group of the list a comment belongs to: pinned, own, the rest. */
+    function commentRank(comment) {
+        if (!comment) return 3;
+        if (comment.pinned) return 0;
+        if (comment.is_owner) return 1;
+        return 2;
+    }
+
+    /** The comments in the order the list wants them: 置顶 > 自己的 > 其他. */
+    function orderedComments(comments) {
+        return (comments || []).filter(Boolean).slice().sort(
+            (left, right) => commentRank(left) - commentRank(right));
+    }
+
     /** Draw the comments that are read. */
     function renderComments() {
         const list = el('bp-comment-list');
@@ -918,7 +941,7 @@
             empty.textContent = t('bili.comment_empty');
             list.appendChild(empty);
         } else {
-            state.comments.forEach((comment) => {
+            orderedComments(state.comments).forEach((comment) => {
                 const node = commentElement(comment, false, '');
                 if (node) list.appendChild(node);
             });
@@ -982,6 +1005,14 @@
             if (input) input.value = '';
             cancelReply();
             await loadComments(true);
+            // 刚发出去的评论如果不在热评第一页里，也要留在顶部；
+            // 已经在列表里（rpid 相同）就保持接口返回的那一条。
+            const comment = result.comment;
+            if (!parent && comment && comment.rpid
+                && !state.comments.some((item) => item && item.rpid === comment.rpid)) {
+                state.comments.unshift(comment);
+                renderComments();
+            }
         } catch (err) {
             el('bp-status').textContent = t('bili.comment_failed');
         } finally {
@@ -1142,6 +1173,61 @@
     function closeCoinPanel() {
         const panel = el('bp-coin-panel');
         if (panel) panel.hidden = true;
+    }
+
+    /**
+     * Create a folder from the bottom of the pick list and tick it.
+     *
+     * 和主窗口的收藏弹窗一样：建好就勾上，点保存时跟着进
+     * ``add_media_ids``，不用再自己找一遍刚建的那个夹子。
+     */
+    async function createFavoriteFolder() {
+        if (!state.api) return;
+        const input = el('bp-fav-new-title');
+        const title = (input && input.value ? input.value : '').trim();
+        if (!title) {
+            el('bp-status').textContent = t('bili.folder_name_empty');
+            return;
+        }
+        if (typeof state.api.bili_create_favorite_folder !== 'function') {
+            el('bp-status').textContent = t('error.unknown');
+            return;
+        }
+        const privateBox = el('bp-fav-new-private');
+        const privacy = privateBox && privateBox.checked ? 1 : 0;
+        const button = el('bp-fav-new-create');
+        if (button) button.disabled = true;
+        try {
+            const result = await state.api.bili_create_favorite_folder(title, '', privacy);
+            if (!result || !result.success) {
+                el('bp-status').textContent = t('bili.folder_create');
+                return;
+            }
+            const list = el('bp-fav-list');
+            if (list) {
+                const placeholder = list.querySelector('.bp-empty');
+                if (placeholder) placeholder.remove();
+                const row = document.createElement('label');
+                row.className = 'bp-fav-check';
+                const check = document.createElement('input');
+                check.type = 'checkbox';
+                check.dataset.folder = String(result.id || '');
+                check.checked = true;
+                check.dataset.was = '0';
+                const text = document.createElement('span');
+                text.textContent = title;
+                row.appendChild(check);
+                row.appendChild(text);
+                list.appendChild(row);
+            }
+            if (input) input.value = '';
+            if (privateBox) privateBox.checked = false;
+            el('bp-status').textContent = t('bili.folder_created');
+        } catch (err) {
+            el('bp-status').textContent = t('bili.folder_create');
+        } finally {
+            if (button) button.disabled = false;
+        }
     }
 
     /** Close the favourite dialog; an open pick list is simply dropped. */
@@ -1499,6 +1585,14 @@
         if (favBackdrop) favBackdrop.addEventListener('click', closeFavoritePanel);
         const favSave = el('bp-fav-save');
         if (favSave) favSave.addEventListener('click', saveFavorites);
+        const favNewCreate = el('bp-fav-new-create');
+        if (favNewCreate) favNewCreate.addEventListener('click', createFavoriteFolder);
+        const favNewTitle = el('bp-fav-new-title');
+        if (favNewTitle) {
+            favNewTitle.addEventListener('keydown', (event) => {
+                if (event.key === 'Enter') createFavoriteFolder();
+            });
+        }
         const sendDanmakuButton = el('bp-danmaku-send');
         if (sendDanmakuButton) {
             sendDanmakuButton.addEventListener('click', sendDanmaku);

@@ -13350,6 +13350,20 @@ function biliCommentChildren(comment, rootRpid, isRoot) {
     return comment.children || [];
 }
 
+/** Which group of the comment list a comment belongs to: pinned, own, the rest. */
+function biliCommentRank(comment) {
+    if (!comment) return 3;
+    if (comment.pinned) return 0;
+    if (comment.is_owner) return 1;
+    return 2;
+}
+
+/** The comments in display order: 置顶 > 自己的 > 其他. */
+function orderedBiliComments(comments) {
+    return (comments || []).filter(Boolean).slice().sort(
+        (left, right) => biliCommentRank(left) - biliCommentRank(right));
+}
+
 /** One comment, with the replies the backend kept. */
 function biliCommentElement(comment, child, threadRoot) {
     if (!comment) return null;
@@ -13374,6 +13388,12 @@ function biliCommentElement(comment, child, threadRoot) {
         if (comment.mid) openBiliSpace(comment.mid);
     });
     head.appendChild(name);
+    if (comment.pinned) {
+        const pin = document.createElement('span');
+        pin.className = 'bili-comment-pin';
+        pin.textContent = t('bili.comment_pinned');
+        head.appendChild(pin);
+    }
     if (comment.level) {
         const level = document.createElement('span');
         level.className = 'source-badge is-bili';
@@ -13482,7 +13502,7 @@ function renderBiliComments() {
     if (!biliDetail.comments.length) {
         list.appendChild(buildStateBlock('message-circle', t('bili.comment_empty'), ''));
     } else {
-        biliDetail.comments.forEach((comment) => {
+        orderedBiliComments(biliDetail.comments).forEach((comment) => {
             if (!comment) return;
             list.appendChild(biliCommentElement(comment, false));
         });
@@ -13556,6 +13576,13 @@ async function sendBiliComment() {
         cancelBiliReply();
         showToast('success', t('bili.like_done'));
         await loadBiliComments(true);
+        // 刚发的评论要留在顶部；接口第一页偶尔还没带上它。
+        const posted = result.comment;
+        if (!parent && posted && posted.rpid
+            && !biliDetail.comments.some((item) => item && item.rpid === posted.rpid)) {
+            biliDetail.comments.unshift(posted);
+            renderBiliComments();
+        }
     } catch (err) {
         showToast('error', t('bili.comment_failed'));
     }

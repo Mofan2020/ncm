@@ -347,6 +347,32 @@ html, body {
 
 .bp-fav-item:hover { background: var(--bp-line); }
 
+/* 对话框底部的新建收藏夹：名称、私密、按钮一行排开。 */
+.bp-fav-new {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    padding-top: 10px;
+    border-top: 1px solid var(--bp-line);
+}
+
+.bp-fav-new .bp-input {
+    flex: 1 1 120px;
+    min-width: 0;
+}
+
+.bp-fav-privacy {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 12px;
+    color: var(--bp-text-2);
+    white-space: nowrap;
+}
+
+.bp-fav-privacy input { accent-color: var(--bp-accent, #c4302b); }
+
 /* ------------------------------------------------------------- the sidebar */
 .bp-side {
     display: flex;
@@ -435,6 +461,17 @@ html, body {
 .bp-comment-level {
     font-size: 11px;
     color: var(--bp-text-3);
+}
+
+/* 置顶标签：挨着昵称，一眼能看出这条被 UP 主置顶了。 */
+.bp-comment-pin {
+    flex: 0 0 auto;
+    padding: 2px 5px;
+    border-radius: 4px;
+    background: rgba(77, 155, 255, .18);
+    color: var(--bp-accent);
+    font-size: 10.5px;
+    line-height: 1.1;
 }
 
 .bp-comment-body {

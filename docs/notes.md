@@ -4119,3 +4119,48 @@ headless Chromium 加载真的 ``desktop-lyrics.html``，短句量到 220px、�
 现在从 ``response.history`` 里取 301 的 ``Location``，把同一份 JSON 再
 POST 一次，镜像照旧可用。实测 ``BangumiClient().search``：type=3 返回
 专辑（KODOKU），type=6 返回真人剧（孤独のグルメ）。
+
+## 2026-12-15 · 收藏弹窗新建收藏夹、评论置顶与排序（v3.38.0）
+
+### 收藏弹窗底部的新建收藏夹
+
+主窗口的收藏弹窗早就有「新建收藏夹」，独立播放窗口的收藏弹窗（``bp-fav-panel``）
+只有勾选列表和保存。这次在它的列表下方加了同一套：名称输入、私密勾选、新建按钮，
+文案复用现有的 ``bili.folder_create_title`` / ``folder_private`` / ``folder_create``。
+建好之后新行直接勾上（``data-was="0"``），点保存时进 ``add_media_ids``；空列表里的
+``bp-empty`` 占位会先删掉。建文件夹走已有的桥方法 ``bili_create_favorite_folder``，
+后端没有新增接口。
+
+### 评论：置顶标签与顺序
+
+``/x/v2/reply/main`` 的置顶评论有两份：``data.top_replies`` 与 ``data.top.upper``
+（UP 主置顶）、``data.top.admin``（管理员置顶）。2026-12-15 用 ``curl`` 匿名只读
+探测热门前 10 条视频的评论首屏：5 条有置顶，``top_replies`` 里那一条与
+``top.upper`` 是同一个 rpid，``reply_control.is_up_top`` 为 ``true``，
+``top.admin`` 全是 ``null``。
+
+- ``_with_pinned()`` 把 ``top.upper`` / ``top.admin`` / ``top_replies`` 合并、按 rpid
+  去重，对已经出现在 ``replies`` 里的条目只补 ``pinned`` 不重复放；然后稳定排序：
+  置顶 > 自己的（``is_owner``，mid 等于当前账号）> 其他。``_from_reply()`` 新增
+  ``pinned`` 字段，只认 ``reply_control.is_up_top`` / ``is_admin_top``。
+- 两条渲染路径都做了同样的排序与徽章：独立播放窗口（``bili-player-window.js`` /
+  ``bili-player.css`` 的 ``.bp-comment-pin``）和主窗口详情（``app.js`` / ``style.css``
+  的 ``.bili-comment-pin``），徽章文案用新键 ``bili.comment_pinned``（置顶 / Pinned）。
+- 发评论的回答 ``data.reply`` 是完整条目：``post_comment`` 把它归一化后带回
+  ``comment``，桥接层原样透传；两个前端在刷新第一页后如果列表里还没有这条、且不是回复
+  （``parent == 0``），把它放在顶部并标 ``is_owner``。
+- 限制：接口没有「按视频查询当前账号评论」的路由，``is_owner`` 只能认出已加载页面里
+  出现的自己的评论（或刚发的这一条）；旧评论若不在当前页，不会额外翻页去找。评论缓存
+  5 分钟，登录状态切换后旧缓存里的 ``is_owner`` 可能还是旧的。
+
+### 验证
+
+- ``pytest -o addopts='' -q``：2141 passed, 7 skipped
+- ``.venv/bin/python -m ruff check .``：All checks passed
+- ``node scripts/check-bili-folder-and-relations.mjs``：在真实 ``app.js`` 上跑出评论顺序
+  ``[置顶公告, 我的评论, 其他评论]``、置顶徽章文本为「置顶」，原有检查全绿
+- ``tests/test_bilibili.py`` 新增三条：置顶+自己+其他排序、``top.upper`` 兜底、
+  ``post_comment`` 回传 ``comment``；``tests/test_bili_player_window.py`` 新增弹窗底部
+  新建（含 Node 行为验证：新行勾上、``data-was=0``、发 ``privacy=1``）与徽章排序检查
+- 真实接口只读验证：``.venv/bin/python`` 跑 ``BiliClient().comments("BV11sCRzdEA2")``，
+  首条 ``pinned=True``（UP 主置顶评论），其余 ``pinned=False``，``count=4``

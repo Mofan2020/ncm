@@ -1088,8 +1088,10 @@ class BilibiliBridge:
             self._cache.discard_prefix("comments", f"{bvid or ''}|")
             # 楼中楼单独存了一份，不清它，新发的回复在展开的那一栏看不到。
             self._cache.discard_prefix("comment_replies", "")
+        comment = result.get("comment")
         return {"success": bool(result.get("success")),
                 "rpid": str(result.get("rpid") or ""),
+                "comment": comment if isinstance(comment, dict) else None,
                 "message": str(result.get("message") or "")}
 
     def like_comment(self, rpid: str, like: bool = True,

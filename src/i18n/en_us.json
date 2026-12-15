@@ -319,6 +319,7 @@
     "comment_failed": "The comment did not go through",
     "comment_like": "Like",
     "comment_liked": "Liked",
+    "comment_pinned": "Pinned",
     "comment_placeholder": "Say something…",
     "comment_replies": "View all {count} replies",
     "comment_replies_loading": "Loading replies…",

@@ -59,6 +59,127 @@ def test_every_element_id_the_player_script_uses_exists():
     assert missing == [], f"the player script refers to missing elements: {missing}"
 
 
+def test_the_favourite_dialog_can_create_a_folder_at_the_bottom():
+    """收藏弹窗底部要有新建收藏夹：输入名字、私密、建好直接勾上。"""
+    assert (PLAYER_HTML.index('id="bp-fav-list"')
+            < PLAYER_HTML.index('id="bp-fav-new-title"')
+            < PLAYER_HTML.index('id="bp-fav-save"'))
+    for element_id in ("bp-fav-new-title", "bp-fav-new-private", "bp-fav-new-create"):
+        assert f'id="{element_id}"' in PLAYER_HTML, f"{element_id} is missing"
+    assert "async function createFavoriteFolder" in PLAYER_JS
+    assert "bili_create_favorite_folder(" in PLAYER_JS
+    assert "bili.folder_create_title" in PLAYER_JS
+    assert "bili.folder_private" in PLAYER_JS
+    assert "'bp-fav-new-create', 'bili.folder_create'" in PLAYER_JS
+    # 建完的新行是勾上的，保存时才算得进 add_media_ids。
+    assert "check.dataset.was = '0'" in PLAYER_JS
+    assert "favNewCreate.addEventListener('click', createFavoriteFolder)" in PLAYER_JS
+
+
+def test_the_comments_show_the_pin_badge_and_the_order():
+    """置顶评论要带可见的「置顶」标签，顺序是置顶 > 自己的 > 其他。"""
+    app_js = (ASSETS / "app.js").read_text(encoding="utf-8")
+    style = (ASSETS / "style.css").read_text(encoding="utf-8")
+    for source in (PLAYER_JS, app_js):
+        assert "bili.comment_pinned" in source
+        assert "comment.pinned" in source
+        assert "comment.is_owner" in source
+    assert ".bp-comment-pin" in PLAYER_CSS
+    assert ".bili-comment-pin" in style
+    for language in ("zh_cn", "en_us"):
+        catalogue = _flat_catalogue(language)
+        assert catalogue.get("bili.comment_pinned", "").strip()
+
+
+def _function_source(js: str, name: str) -> str:
+    """The source of one function (async included), braces counted."""
+    start = js.find(f"function {name}(")
+    assert start >= 0, f"{name} is not defined"
+    if js[max(0, start - 6):start] == "async ":
+        start -= 6
+    index = js.find("{", start)
+    depth = 0
+    while index < len(js):
+        if js[index] == "{":
+            depth += 1
+        elif js[index] == "}":
+            depth -= 1
+            if depth == 0:
+                return js[start:index + 1]
+        index += 1
+    raise AssertionError(f"the function {name} is not closed")
+
+
+def test_the_player_window_create_folder_ticks_the_new_row(tmp_path):
+    """建好收藏夹后新行是勾上的（data-was=0），保存时才会进 add 列表。"""
+    import shutil
+    import subprocess
+
+    node = shutil.which("node")
+    if node is None:
+        import pytest
+        pytest.skip("node is not installed")
+    fn = _function_source(PLAYER_JS, "createFavoriteFolder")
+    script = f"""
+const calls = [];
+const nodes = {{
+  'bp-fav-new-title': {{value: '新夹子'}},
+  'bp-fav-new-private': {{checked: true}},
+  'bp-fav-new-create': {{disabled: false}},
+  'bp-fav-list': {{
+    children: [], querySelector: () => null,
+    appendChild(c) {{ this.children.push(c); return c; }}
+  }},
+  'bp-status': {{textContent: ''}}
+}};
+function el(id) {{ return nodes[id] || null; }}
+function t(key) {{ return key; }}
+function makeElement() {{
+  return {{
+    children: [], dataset: {{}},
+    appendChild(c) {{ this.children.push(c); return c; }}
+  }};
+}}
+const document = {{ createElement: () => makeElement() }};
+const state = {{
+  api: {{
+    bili_create_favorite_folder: async (title, intro, privacy) => {{
+      calls.push({{title, intro, privacy}});
+      return {{success: true, id: '888'}};
+    }}
+  }}
+}};
+{fn}
+(async () => {{
+  await createFavoriteFolder();
+  const row = nodes['bp-fav-list'].children[0];
+  const check = row ? row.children[0] : null;
+  console.log(JSON.stringify({{
+    calls,
+    rowClass: row ? row.className : '',
+    folder: check ? check.dataset.folder : '',
+    checked: check ? !!check.checked : false,
+    was: check ? check.dataset.was : '',
+    title: nodes['bp-fav-new-title'].value,
+    status: nodes['bp-status'].textContent
+  }}));
+}})();
+"""
+    path = tmp_path / "check-player-folder.mjs"
+    path.write_text(script, encoding="utf-8")
+    done = subprocess.run([node, str(path)], capture_output=True, text=True,
+                          timeout=30, encoding="utf-8", errors="replace")
+    assert done.returncode == 0, done.stderr
+    data = json.loads(done.stdout.strip().splitlines()[-1])
+    assert data["calls"] == [{"title": "新夹子", "intro": "", "privacy": 1}]
+    assert data["rowClass"] == "bp-fav-check"
+    assert data["folder"] == "888"
+    assert data["checked"] is True
+    assert data["was"] == "0"
+    assert data["title"] == ""
+    assert data["status"] == "bili.folder_created"
+
+
 def test_every_i18n_key_the_player_uses_exists():
     catalogue = _flat_catalogue("zh_cn")
     used = set(re.findall(r"\bt\(['\"]([A-Za-z0-9_.]+)['\"]", PLAYER_JS))

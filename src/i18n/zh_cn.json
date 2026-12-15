@@ -319,6 +319,7 @@
     "comment_failed": "评论没发出去",
     "comment_like": "赞",
     "comment_liked": "已赞",
+    "comment_pinned": "置顶",
     "comment_placeholder": "说点什么…",
     "comment_replies": "查看全部 {count} 条回复",
     "comment_replies_loading": "正在加载回复…",

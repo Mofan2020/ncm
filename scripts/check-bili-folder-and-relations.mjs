@@ -214,6 +214,29 @@ const harness = `
         }
         results.repliesCall = results.calls.find((c) => c.op === 'replies');
 
+        // ---- 5b: the comment order and the pinned badge -------------------
+        commentList.children = [];
+        biliDetail.comments = [
+            {rpid: '9203', mid: '3', uname: '路人乙', content: '其他评论',
+             like: 0, reply_count: 0, root: '0', parent: '0', children: []},
+            {rpid: '9201', mid: '9', uname: 'UP主', content: '置顶公告', pinned: true,
+             like: 0, reply_count: 0, root: '0', parent: '0', children: []},
+            {rpid: '9202', mid: '1', uname: '我', content: '我的评论', is_owner: true,
+             like: 0, reply_count: 0, root: '0', parent: '0', children: []},
+        ];
+        renderBiliComments();
+        results.commentOrder = commentList.children.map((item) => (
+            item.children[1] ? item.children[1].textContent : ''
+        ));
+        const pinnedHead = commentList.children[0]
+            ? commentList.children[0].children[0] : null;
+        results.pinBadges = pinnedHead
+            ? pinnedHead.children
+                .filter((item) => String(item.className).indexOf('bili-comment-pin') >= 0)
+                .map((item) => item.textContent)
+            : [];
+        results.pinText = globalThis.__translations['bili.comment_pinned'] || '';
+
         // ---- 6: the reply carries the parent and the root ----------------
         startBiliReply({rpid: '9101', uname: '乙', root: '9001'}, '9001');
         results.replyTo = biliDetail.replyTo;
@@ -282,6 +305,14 @@ check('opening the thread asks the backend', !!r.repliesCall,
     JSON.stringify(r.repliesCall));
 check('the backend is asked for the right thread',
     r.repliesCall && r.repliesCall.root === '9001', JSON.stringify(r.repliesCall));
+
+// ---- 5b: the comment order and the pinned badge ---------------------------
+check('comments are ordered pinned, own, then the rest',
+    JSON.stringify(r.commentOrder) === JSON.stringify(['置顶公告', '我的评论', '其他评论']),
+    JSON.stringify(r.commentOrder));
+check('the pinned comment carries a visible 置顶 badge',
+    r.pinBadges.length === 1 && r.pinBadges[0] === r.pinText && r.pinText === '置顶',
+    JSON.stringify(r.pinBadges) + ' / ' + r.pinText);
 
 // ---- 6: the reply threading -----------------------------------------------
 check('the reply remembers the comment it answers',
