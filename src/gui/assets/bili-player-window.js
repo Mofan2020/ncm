@@ -1048,7 +1048,11 @@
             row.appendChild(node);
         });
         const like = el('bp-like');
-        if (like) like.textContent = state.liked ? t('bili.liked') : t('bili.like');
+        if (like) {
+            like.textContent = state.liked ? t('bili.liked') : t('bili.like');
+            like.classList.toggle('is-liked', !!state.liked);
+            like.setAttribute('aria-pressed', state.liked ? 'true' : 'false');
+        }
     }
 
     /** Read the counters of the video. */
@@ -1058,6 +1062,8 @@
             const result = await state.api.get_bilibili_video_stat(state.bvid);
             if (!result || !result.success) return;
             state.stat = result.stat || {};
+            // 没登录或关系接口没答上来时后端不带 liked，保持当前状态。
+            if (typeof result.liked === 'boolean') state.liked = result.liked;
             renderStats();
         } catch (err) {
             /* the counters are not important */

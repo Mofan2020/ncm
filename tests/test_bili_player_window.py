@@ -180,6 +180,94 @@ const state = {{
     assert data["status"] == "bili.folder_created"
 
 
+def test_the_like_button_uses_the_liked_copy_and_red_style():
+    """已点赞时按钮要变红、文字写「已点赞」，不是简单的「已赞」。"""
+    zh = _flat_catalogue("zh_cn")
+    assert zh["bili.like"] == "点赞"
+    assert zh["bili.liked"] == "已点赞"
+    assert "is-liked" in PLAYER_JS
+    assert "#bp-like.is-liked" in PLAYER_CSS
+    assert "#f43f5e" in PLAYER_CSS
+    style = (ASSETS / "style.css").read_text(encoding="utf-8")
+    assert "#btn-bili-like.is-active" in style
+
+
+def test_the_player_like_button_shows_and_toggles_state(tmp_path):
+    """已点赞再点一次是取消，未点赞点一次是点赞，按钮跟着变。"""
+    import shutil
+    import subprocess
+
+    node = shutil.which("node")
+    if node is None:
+        import pytest
+        pytest.skip("node is not installed")
+    parts = "\n".join(
+        _function_source(PLAYER_JS, name)
+        for name in ("renderStats", "toggleLike")
+    )
+    script = f"""
+const calls = [];
+const likeNode = {{
+  textContent: '', pressed: '',
+  classes: {{}},
+  classList: {{
+    toggle(name, on) {{ likeNode.classes[name] = !!on; }}
+  }},
+  setAttribute(name, value) {{ likeNode[name] = value; }}
+}};
+const nodes = {{
+  'bp-stats': {{children: [], appendChild(c) {{ this.children.push(c); return c; }} }},
+  'bp-like': likeNode,
+  'bp-status': {{textContent: ''}}
+}};
+function el(id) {{ return nodes[id] || null; }}
+function formatCount(value) {{ return String(value); }}
+function t(key) {{
+  return {{'bili.plays': '播放 {{count}}', 'bili.stat_danmaku': '弹幕 {{count}}',
+           'bili.stat_reply': '评论 {{count}}', 'bili.stat_like': '点赞 {{count}}',
+           'bili.like': '点赞', 'bili.liked': '已点赞'}}[key] || key;
+}}
+const document = {{ createElement: () => ({{
+  textContent: '', appendChild(c) {{ this.children = this.children || []; return c; }}
+}}) }};
+const state = {{
+  bvid: 'BV1', liked: true, stat: {{view: 10, danmaku: 2, reply: 3, like: 4}},
+  api: {{
+    bili_like_video: async (bvid, next) => {{
+      calls.push({{bvid, next}});
+      return {{success: true}};
+    }}
+  }}
+}};
+{parts}
+(async () => {{
+  renderStats();
+  const first = {{text: likeNode.textContent, liked: !!likeNode.classes['is-liked'],
+                  pressed: likeNode['aria-pressed']}};
+  await toggleLike();
+  const second = {{liked: state.liked, text: likeNode.textContent,
+                   likedClass: !!likeNode.classes['is-liked']}};
+  await toggleLike();
+  const third = {{liked: state.liked, text: likeNode.textContent,
+                  likedClass: !!likeNode.classes['is-liked']}};
+  console.log(JSON.stringify({{calls, first, second, third}}));
+}})();
+"""
+    path = tmp_path / "check-player-like.mjs"
+    path.write_text(script, encoding="utf-8")
+    done = subprocess.run([node, str(path)], capture_output=True, text=True,
+                          timeout=30, encoding="utf-8", errors="replace")
+    assert done.returncode == 0, done.stderr
+    data = json.loads(done.stdout.strip().splitlines()[-1])
+    assert data["first"] == {"text": "已点赞", "liked": True, "pressed": "true"}
+    assert data["calls"] == [
+        {"bvid": "BV1", "next": False},
+        {"bvid": "BV1", "next": True},
+    ]
+    assert data["second"] == {"liked": False, "text": "点赞", "likedClass": False}
+    assert data["third"] == {"liked": True, "text": "已点赞", "likedClass": True}
+
+
 def test_every_i18n_key_the_player_uses_exists():
     catalogue = _flat_catalogue("zh_cn")
     used = set(re.findall(r"\bt\(['\"]([A-Za-z0-9_.]+)['\"]", PLAYER_JS))

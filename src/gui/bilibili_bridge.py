@@ -894,7 +894,9 @@ class BilibiliBridge:
         if not cached.get("success"):
             return {"success": False, "stat": {},
                     "message": cached.get("message", "")}
-        return {"success": True, "stat": cached.get("stat") or {}, "message": ""}
+        return {"success": True, "stat": cached.get("stat") or {},
+                "liked": cached.get("liked"),
+                "message": ""}
 
     def like_video(self, bvid: str, like: bool = True) -> dict[str, Any]:
         """Like (or unlike) one video."""

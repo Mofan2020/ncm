@@ -2927,6 +2927,9 @@ overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 .bili-detail-stats { display: flex; gap: 6px; flex-wrap: wrap; }
 .bili-detail-actions { display: flex; gap: 8px; flex-wrap: wrap; }
 .bili-detail-actions .btn.is-active { border-color: var(--bili); color: var(--bili); }
+#btn-bili-like.is-active {
+    border-color: #f43f5e; color: #f43f5e; background: rgba(244, 63, 94, .12);
+}
 .bili-popover {
     display: flex; flex-direction: column; gap: 8px;
     padding: 10px 12px; border-radius: var(--radius-sm);

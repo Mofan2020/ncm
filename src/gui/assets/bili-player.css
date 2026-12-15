@@ -218,6 +218,18 @@ html, body {
 
 .bp-btn-ghost:hover { color: var(--bp-text); filter: none; }
 
+/* 自己已经点过赞：按钮变红，配合文字「已点赞」一眼能看出来。 */
+#bp-like.is-liked {
+    color: #f43f5e;
+    border-color: rgba(244, 63, 94, .55);
+    background: rgba(244, 63, 94, .14);
+}
+
+#bp-like.is-liked:hover {
+    color: #f43f5e;
+    filter: brightness(1.08);
+}
+
 .bp-send {
     display: flex;
     gap: 8px;

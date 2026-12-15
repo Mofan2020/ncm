@@ -4164,3 +4164,39 @@ POST 一次，镜像照旧可用。实测 ``BangumiClient().search``：type=3 �
   新建（含 Node 行为验证：新行勾上、``data-was=0``、发 ``privacy=1``）与徽章排序检查
 - 真实接口只读验证：``.venv/bin/python`` 跑 ``BiliClient().comments("BV11sCRzdEA2")``，
   首条 ``pinned=True``（UP 主置顶评论），其余 ``pinned=False``，``count=4``
+
+## 2026-12-15 · 收藏夹播放量与点赞状态（v3.38.1）
+
+### 收藏夹全是 0 播放
+
+``/x/v3/fav/resource/list`` 的条目里播放数在 ``medias[].cnt_info.play``，顶层没有
+``play``。``favorite_videos()`` 归一化条目时没读这一层，桥接层读 ``play_count`` 只能拿到
+默认值 0，卡片就全是 0 播放；播放器里的视频详情走 ``/x/web-interface/view``，所以计数正常。
+现在归一化时从 ``cnt_info.play`` 取 ``play_count``，测试 fixture 也补上 ``cnt_info`` 并断言
+``play_count``，桥接层加了从真实路由到 ``items[0].play_count`` 的用例。
+
+### 点赞状态
+
+B 站播放器的点赞按钮之前只切换文字，没有状态样式；而且 ``bili.liked`` 的中文是「已赞」，
+看不出已点赞。现在：
+
+- 文案 ``bili.liked`` 改成「已点赞」；已点赞时按钮加 ``is-liked`` 类，播放器窗口按钮与
+  主窗口详情的 ``#btn-bili-like`` 都变红（``#f43f5e``），再点一次取消点赞、未点赞点一次点赞。
+  播放窗口 ``renderStats()`` 会同步 ``aria-pressed``，``toggleLike()`` 把 1/2 两个方向都交给
+  ``bili_like_video(bvid, next)``。
+- 打开视频时要知道账号以前有没有点过赞：``video_stat`` 在登录后顺带请求
+  ``GET /x/web-interface/archive/relation?aid=&bvid=``，读回答的 ``data.like`` 并带出
+  ``liked``；匿名或请求失败时不带 ``liked``（桥接层返回 ``None``），前端不覆盖当前状态。
+  这样从收藏夹等入口打开一个已经赞过的视频，按钮一上来就是红的「已点赞」。
+- 这条字段按官方前端用法实现，没有用真实登录账号发请求验过；用假 transport 断言了
+  ``data.like=1`` 透传成 ``liked=True``，播放窗口的按钮渲染与双向切换用 Node 沙箱测过。
+
+### 验证
+
+- ``pytest -q`` 全量通过（2146 passed, 7 skipped）
+- ``.venv/bin/python -m ruff check .``：All checks passed
+- ``tests/test_bilibili.py`` 新增 ``video_stat`` 已赞状态与收藏 ``play_count`` 断言；
+  ``tests/test_bilibili_bridge.py`` 新增播放数透传、``liked`` 透传两例；
+  ``tests/test_bili_player_window.py`` 新增点赞文案/红色样式检查与
+  ``renderStats`` + ``toggleLike`` 的 Node 行为测试（已赞其实红、点一下取消、再点一下回来）
+- 播放窗口与主窗口的评论排序、新建收藏夹相关测试继续通过

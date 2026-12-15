@@ -1612,6 +1612,10 @@ class BiliClient:
             if not isinstance(item, dict):
                 continue
             upper = item.get("upper") or {}
+            # 播放数在 cnt_info.play 里，顶层没有 play —— 少读这一层，
+            # 收藏夹里的卡片就全是 0 播放。
+            raw_cnt = item.get("cnt_info")
+            cnt_info = raw_cnt if isinstance(raw_cnt, dict) else {}
             items.append({
                 "bvid": str(item.get("bvid") or ""),
                 "aid": int(item.get("id") or 0),
@@ -1622,6 +1626,7 @@ class BiliClient:
                 "duration": _fav_duration(item.get("duration")),
                 "intro": str(item.get("intro") or ""),
                 "fav_time": int(item.get("fav_time") or 0),
+                "play_count": _as_int(cnt_info.get("play")),
             })
         has_more = data.get("has_more")
         if has_more is None:
@@ -2389,7 +2394,7 @@ class BiliClient:
             }
         data = payload.get("data") or {}
         raw = data.get("stat") if isinstance(data.get("stat"), dict) else {}
-        return {
+        result: dict[str, Any] = {
             "success": True,
             "stat": {
                 "view": _as_int(raw.get("view")),
@@ -2402,6 +2407,18 @@ class BiliClient:
             },
             "message": "",
         }
+        # 视频是否已点赞：登录后 /x/web-interface/archive/relation 的
+        # data.like 才给得出。拿不到就不带 liked，前端保持当前状态。
+        if self.is_logged_in:
+            relation = self._get(
+                "/x/web-interface/archive/relation",
+                {"aid": _as_int(data.get("aid")), "bvid": bvid},
+            )
+            if relation and relation.get("code") == 0:
+                info = relation.get("data")
+                if isinstance(info, dict):
+                    result["liked"] = bool(info.get("like"))
+        return result
 
     def like_video(self, bvid: str, like: bool = True) -> dict[str, Any]:
         """Like a video or take the like back.

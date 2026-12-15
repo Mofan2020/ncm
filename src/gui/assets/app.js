@@ -12954,7 +12954,7 @@ function renderBiliDetailHeader() {
  * The three buttons carry their text only once the details of a video are
  * loaded, so they stood empty until then -- a button without a word is a
  * button nobody dares to press.  This puts the plain label on them; the
- * open video replaces it with the state ("已赞", "已收藏").
+ * open video replaces it with the state ("已点赞", "已收藏").
  *
  * The labels are written every time, not only into an empty button: a
  * language switch has to change them too.
@@ -12984,7 +12984,9 @@ async function loadBiliDetailStat() {
         const result = await state.api.get_bilibili_video_stat(biliDetail.bvid);
         if (!result || !result.success) return;
         biliDetail.stat = result.stat || {};
+        if (typeof result.liked === 'boolean') biliDetail.liked = result.liked;
         renderBiliDetailStats();
+        renderBiliDetailHeader();
     } catch (err) {
         /* No counters: the panel is still usable without them. */
     }

@@ -150,6 +150,8 @@ B站对同一 IP 的写操作频控很紧。收藏夹的写入（建夹、加视
 - 收藏夹列表：`/x/v3/fav/folder/created/list-all?up_mid=<mid>`。
   `up_mid` 取不到就用 cookie 里的 `DedeUserID`。
 - 收藏夹内容：`/x/v3/fav/resource/list?media_id=<id>&pn=1&ps=30&platform=web`。
+  **播放数在 `medias[].cnt_info.play` 里，顶层没有 `play`**；漏读这一层，收藏夹的
+  卡片就全是 0 播放（v3.38.1 修）。
 - 写：建夹 `POST /x/v3/fav/folder/add`（`title`/`intro`/`privacy`/`csrf`），
   改名和改公开私密 `POST /x/v3/fav/folder/edit`（`media_id`/`title`/`intro`/`privacy`/`csrf`），
   删夹 `POST /x/v3/fav/folder/del`（`media_id`/`csrf`），
@@ -162,6 +164,11 @@ B站对同一 IP 的写操作频控很紧。收藏夹的写入（建夹、加视
 
 ## 互动
 
+- **当前账号是否已点赞**：`GET /x/web-interface/archive/relation?aid=<aid>&bvid=<bvid>`，
+  登录后回答里的 `data.like` 就是已赞状态（1/true）；匿名回 `code -101`。只认这一个接口，
+  不用 `/x/web-interface/archive/has/like`（文档说明它只对近期点赞有效，老视频会报 false）。
+  客户端在 `video_stat` 里登录后顺带取它，回答带 `liked`；没登录或接口失败时不带这个字段，
+  前端保持现有状态。字段按官方前端用法实现，未在真实登录账号上发请求验证。
 - **点赞视频**：`POST /x/web-interface/archive/like`，表单 `bvid`、`aid`、`like`（1 赞 / 2 取消）、`csrf`。
   **未登录时这个接口会回 `code 0` 但其实没生效**——所以发请求前必须自己挡掉未登录的情况，
   否则界面会显示「点赞成功」而账号那边什么也没变。

@@ -212,6 +212,8 @@ FAV_VIDEOS_PAYLOAD = {
                 "duration": 294000,
                 "fav_time": 1755083508,
                 "upper": {"name": "Oo柯蟠桃oO"},
+                # 播放数在 cnt_info 里，不在顶层。
+                "cnt_info": {"collect": 3, "play": 184768, "danmaku": 12},
             }
         ],
     },
@@ -1504,6 +1506,7 @@ def test_favorite_videos_normalises_the_entries():
     assert item["duration"] == 294
     assert item["intro"] == "简介"
     assert item["fav_time"] == 1755083508
+    assert item["play_count"] == 184768
     call = [c for c in session.calls if "resource/list" in c["url"]][-1]
     assert call["params"]["media_id"] == "98765"
     assert call["params"]["pn"] == 2
@@ -1843,6 +1846,21 @@ def test_video_stat_returns_the_counters():
         "like": 11,
         "share": 12,
     }
+
+
+def test_video_stat_reads_whether_the_account_liked_the_video():
+    """登录后额外问一次 archive/relation，把已点赞状态带出去。"""
+    client, _ = make_client({
+        "/x/web-interface/nav": NAV_LOGIN_PAYLOAD,
+        "/x/web-interface/view": {
+            "code": 0,
+            "data": {"bvid": "BV1EHbhz6EHw", "aid": 11, "stat": STAT_PAYLOAD["data"]},
+        },
+        "/x/web-interface/archive/relation": {"code": 0, "data": {"like": 1}},
+    }, cookie=LOGGED_IN_COOKIE)
+    result = client.video_stat("BV1EHbhz6EHw")
+    assert result["success"] is True
+    assert result["liked"] is True
 
 
 def test_video_stat_reports_a_failure_instead_of_raising():

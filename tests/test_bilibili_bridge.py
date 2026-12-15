@@ -567,7 +567,8 @@ FAVORITE_ROUTES = {
         "code": 0,
         "data": {"medias": [{"id": 11, "bvid": "BV1EHbhz6EHw", "title": "收藏的视频",
                              "cover": "http://archive.biliimg.com/bfs/archive/v.jpg",
-                             "duration": 294, "upper": {"mid": 7, "name": "UP"}}],
+                             "duration": 294, "upper": {"mid": 7, "name": "UP"},
+                             "cnt_info": {"play": 4567, "danmaku": 0, "collect": 0}}],
                  "has_more": False},
     },
     # 三个写操作的路由。
@@ -583,6 +584,34 @@ def make_cached_bridge(routes=None):
     bridge, session = make_bridge(routes or FAVORITE_ROUTES)
     bridge._cache._cache = FakeMetaCache()
     return bridge, session
+
+
+def test_the_favourite_video_keeps_its_play_count():
+    """收藏夹接口的播放数在 cnt_info.play；少了它卡片上全是 0 播放。"""
+    bridge, session = make_bridge(FAVORITE_ROUTES)
+    bridge._client.set_cookie("SESSDATA=x; DedeUserID=1946836486")
+
+    result = bridge.favorite_videos("1331779786")
+
+    assert result["success"] is True
+    assert result["items"][0]["play_count"] == 4567
+
+
+def test_video_stat_carries_whether_the_video_is_liked():
+    bridge, session = make_bridge({
+        "/x/web-interface/nav": LOGGED_IN_NAV,
+        "/x/web-interface/view": {
+            "code": 0,
+            "data": {"bvid": "BV1EHbhz6EHw", "aid": 11, "stat": {"view": 10}},
+        },
+        "/x/web-interface/archive/relation": {"code": 0, "data": {"like": 1}},
+    })
+    bridge._client.set_cookie("SESSDATA=x; DedeUserID=1946836486")
+
+    result = bridge.video_stat("BV1EHbhz6EHw")
+
+    assert result["success"] is True
+    assert result["liked"] is True
 
 
 def test_the_account_is_cached_and_the_cache_is_dropped_on_a_refresh():
