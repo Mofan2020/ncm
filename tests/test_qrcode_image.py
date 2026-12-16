@@ -102,20 +102,30 @@ def test_a_broken_url_does_not_raise():
 
 
 def test_the_qr_renders_with_pillow_blocked():
-    """The whole point: no imaging library is needed at runtime."""
+    """The whole point: no imaging library is needed at runtime.
+
+    The blocker wraps ``builtins.__import__`` rather than a meta-path finder:
+    qrcode 8.3 calls ``importlib.util.find_spec("PIL")`` at import time to
+    decide which image backend to mention, and that probe is not an import.
+    Raising from find_spec would fail on the probe itself even when nothing
+    ever loads Pillow.
+    """
     script = r"""
+import builtins
 import logging
 import sys
 
 
-class _BlockPillow:
-    def find_spec(self, name, path=None, target=None):
-        if name.split(".")[0] == "PIL":
-            raise ImportError("PIL must not be imported")
-        return None
+_real_import = builtins.__import__
 
 
-sys.meta_path.insert(0, _BlockPillow())
+def _block_pillow(name, globals=None, locals=None, fromlist=(), level=0):
+    if str(name).split(".")[0] == "PIL":
+        raise ImportError("PIL must not be imported")
+    return _real_import(name, globals, locals, fromlist, level)
+
+
+builtins.__import__ = _block_pillow
 
 from src.auth.login import LoginManager
 

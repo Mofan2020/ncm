@@ -4260,3 +4260,8 @@ DoH、SNI 欺骗两个开关和两个输入框的 `change` 监听；状态区改
   无 curl 时退回 requests）
 - 真实网络只读验证：系统 curl 加 `--doh-url https://doh.pub/dns-query` 请求
   `https://example.com` 返回 200
+
+后续：v3.39.0 的 tag CI 因为 qrcode 8.3 在导入时调用 `find_spec("PIL")` 而失败
+（旧测试在 find_spec 里直接抛 ImportError，把探测当成导入了）。测试改为拦截
+`builtins.__import__`，用 8.3 的 wheel 在本地验证通过；v3.39.0 的 tag 与 release
+保留不动，修复随 v3.39.1 发布。
