@@ -61,8 +61,10 @@ def write_curl(tmp_path: Path, name: str, script: str) -> str:
 def _clear_probe_cache():
     """探测结果有缓存，每个测试都要从干净的状态开始。"""
     ech._ECH_SUPPORT_CACHE.clear()
+    ech._HELP_CACHE.clear()
     yield
     ech._ECH_SUPPORT_CACHE.clear()
+    ech._HELP_CACHE.clear()
 
 
 @pytest.fixture(autouse=True)

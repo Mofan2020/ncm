@@ -119,6 +119,10 @@ class BangumiClient:
         verify: bool = True,
         ech_enabled: bool = False,
         ech_curl: str = "",
+        doh_enabled: bool = False,
+        doh_url: str = "",
+        sni_spoof_enabled: bool = False,
+        sni_spoof: str = "",
     ) -> None:
         self.base_url = (base_url or "").rstrip("/")
         self.timeout = float(timeout)
@@ -126,6 +130,10 @@ class BangumiClient:
         self.min_interval = float(max(0.0, min_interval))
         self.ech_enabled = bool(ech_enabled)
         self.ech_curl = str(ech_curl or "")
+        self.doh_enabled = bool(doh_enabled)
+        self.doh_url = str(doh_url or "").strip()
+        self.sni_spoof_enabled = bool(sni_spoof_enabled)
+        self.sni_spoof = str(sni_spoof or "").strip()
         self.session = session or requests.Session()
         self.session.headers.update({
             "User-Agent": BANGUMI_UA,
@@ -152,7 +160,9 @@ class BangumiClient:
         ECH 开着的时候交给支持 ECH 的 curl 去发（见 :mod:`src.core.ech`）；
         本机没有这样的 curl 就退回普通请求。
         """
-        if self.ech_enabled:
+        secure = bool(self.ech_enabled or self.doh_enabled
+                      or (self.sni_spoof_enabled and self.sni_spoof))
+        if secure:
             from src.core import ech
 
             response = ech.http_get(
@@ -160,8 +170,11 @@ class BangumiClient:
                 headers={"User-Agent": BANGUMI_UA, "Accept": "application/json"},
                 timeout=self.timeout,
                 verify=self.verify,
-                ech_enabled=True,
+                ech_enabled=self.ech_enabled,
                 ech_curl=self.ech_curl,
+                doh_enabled=self.doh_enabled,
+                doh_url=self.doh_url,
+                sni_spoof=self.sni_spoof if self.sni_spoof_enabled else "",
                 json_body=json_body,
                 fallback=self._fallback_request,
             )

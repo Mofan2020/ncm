@@ -34,6 +34,12 @@ PANEL_IDS = (
     "bgm-source-enabled",
     "bgm-source-auto-mirror",
     "bgm-source-skip-ssl",
+    "bgm-source-ech",
+    "bgm-source-doh",
+    "bgm-source-doh-url",
+    "bgm-source-sni",
+    "bgm-source-sni-host",
+    "bgm-source-ech-status",
     "bgm-source-repo",
     "btn-bgm-source-refresh",
     "bgm-source-status",
@@ -46,6 +52,7 @@ PANEL_IDS = (
     "bgm-source-video",
     "bgm-source-now",
     "bgm-source-msg",
+    "bangumi-play-state",
 )
 
 #: 面板调用的桥方法。
@@ -79,6 +86,16 @@ I18N_KEYS = (
     "bangumi.source_looking_stream",
     "bangumi.source_no_stream",
     "bangumi.source_stream_count",
+    "bangumi.source_doh",
+    "bangumi.source_doh_url_placeholder",
+    "bangumi.source_sni",
+    "bangumi.source_sni_host_placeholder",
+    "bangumi.source_sni_hint",
+    "bangumi.source_net_off",
+    "bangumi.source_net_on",
+    "bangumi.source_net_unavailable",
+    "bangumi.play",
+    "bangumi.source_no_episode",
 )
 
 
@@ -178,6 +195,23 @@ def test_placeholders_match_between_languages() -> None:
     for key in I18N_KEYS:
         if key in zh and key in en:
             assert holders(zh[key]) == holders(en[key]), f"{key} 的占位符不一致"
+
+
+def test_the_detail_episode_row_calls_the_source_playback_bridge() -> None:
+    text = APP_JS.read_text(encoding="utf-8")
+    assert "playBangumiEpisodeFromSource(" in text
+    assert "resolve_bangumi_source_episode(" in text
+    assert "startBangumiPlayer(" in text
+
+
+def test_the_source_enhancer_wires_its_controls_and_renders_settings() -> None:
+    text = (BASE / "src" / "gui" / "assets" / "bangumi-source.js").read_text(encoding="utf-8")
+    for name in ("bgm-source-doh", "bgm-source-doh-url",
+                 "bgm-source-sni", "bgm-source-sni-host"):
+        assert f"'{name}'" in text, f"bangumi-source.js 没绑定 {name}"
+    assert "this.init();" in text
+    assert "saveBangumiSourceSettings({ doh_enabled:" in text
+    assert "saveBangumiSourceSettings({ sni_spoof_enabled:" in text
 
 
 def test_every_key_the_script_uses_is_translated() -> None:

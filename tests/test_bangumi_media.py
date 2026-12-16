@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import http.server
+import stat
 import sys
 import threading
 import urllib.error
@@ -16,6 +17,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from src.core import ech  # noqa: E402
 from src.core.mediaserver import get_media_server  # noqa: E402
 
 BODY = bytes(range(256)) * 16  # 4096 deterministic bytes
@@ -139,3 +141,95 @@ def test_a_head_request_has_headers_but_no_body(media):
     assert status == 200
     assert body == b""
     assert headers.get("Content-Length") == str(len(BODY))
+
+
+FAKE_MEDIA_CURL = """#!/bin/sh
+if [ "$1" = "--help" ]; then
+  echo "  --doh-url URL  Resolve host names over DoH"
+  echo "  --connect-to HOST1:PORT1:HOST2:PORT2  Connect to another host"
+  exit 0
+fi
+printf '%s\\n' "$@" > "__ARGS__"
+hdr=""
+prev=""
+has_range=0
+is_head=0
+for arg in "$@"; do
+  if [ "$prev" = "--dump-header" ]; then hdr="$arg"; fi
+  if [ "$arg" = "Range: bytes=0-3" ]; then has_range=1; fi
+  if [ "$arg" = "--head" ]; then is_head=1; fi
+  prev="$arg"
+done
+if [ "$has_range" = "1" ]; then
+  printf 'HTTP/1.1 206 Partial Content\\r\\nContent-Type: video/mp4\\r\\nContent-Length: 4\\r\\nContent-Range: bytes 0-3/10\\r\\nAccept-Ranges: bytes\\r\\n\\r\\n' > "$hdr"
+  body="0123"
+else
+  printf 'HTTP/1.1 200 OK\\r\\nContent-Type: video/mp4\\r\\nContent-Length: 10\\r\\nAccept-Ranges: bytes\\r\\n\\r\\n' > "$hdr"
+  body="0123456789"
+fi
+if [ "$is_head" = "0" ]; then printf '%s' "$body"; fi
+"""
+
+
+@pytest.fixture()
+def fake_media_curl(tmp_path: Path, monkeypatch):
+    marker = tmp_path / "args.txt"
+    path = tmp_path / "curl"
+    path.write_text(FAKE_MEDIA_CURL.replace("__ARGS__", str(marker)),
+                    encoding="utf-8")
+    path.chmod(path.stat().st_mode | stat.S_IEXEC | stat.S_IXGRP | stat.S_IXOTH)
+    ech._ECH_SUPPORT_CACHE.clear()
+    ech._HELP_CACHE.clear()
+    monkeypatch.setattr(ech, "ECH_CURL_CANDIDATES", ())
+    monkeypatch.setattr(ech, "USER_ECH_CURL", "")
+    monkeypatch.setattr(ech.shutil, "which", lambda name: None)
+    yield str(path), marker
+    ech._ECH_SUPPORT_CACHE.clear()
+    ech._HELP_CACHE.clear()
+
+
+def test_doh_enabled_streams_media_through_curl(media, fake_media_curl):
+    server, site = media
+    curl_path, marker = fake_media_curl
+    server.set_bangumi_network(doh_enabled=True, doh_url="https://doh.test/q",
+                               ech_curl=curl_path)
+    try:
+        status, headers, body = fetch(media_url(server, site))
+        assert status == 200
+        assert body == b"0123456789"
+        assert headers.get("Content-Type") == "video/mp4"
+        args = marker.read_text(encoding="utf-8").splitlines()
+        assert "--doh-url" in args
+        assert args[args.index("--doh-url") + 1] == "https://doh.test/q"
+        assert "--ech" not in args
+    finally:
+        server.set_bangumi_network()
+
+
+def test_doh_enabled_stream_keeps_range_and_content_range(media, fake_media_curl):
+    server, site = media
+    curl_path, marker = fake_media_curl
+    server.set_bangumi_network(doh_enabled=True, doh_url="https://doh.test/q",
+                               ech_curl=curl_path)
+    try:
+        status, headers, body = fetch(media_url(server, site),
+                                      headers={"Range": "bytes=0-3"})
+        assert status == 206
+        assert body == b"0123"
+        assert headers.get("Content-Range") == "bytes 0-3/10"
+        args = marker.read_text(encoding="utf-8").splitlines()
+        assert "Range: bytes=0-3" in args
+    finally:
+        server.set_bangumi_network()
+
+
+def test_missing_curl_falls_back_to_the_requests_path(media, tmp_path: Path):
+    server, site = media
+    server.set_bangumi_network(doh_enabled=True, doh_url="https://doh.test/q",
+                               ech_curl=str(tmp_path / "nope"))
+    try:
+        status, _headers, body = fetch(media_url(server, site))
+        assert status == 200
+        assert body == BODY
+    finally:
+        server.set_bangumi_network()

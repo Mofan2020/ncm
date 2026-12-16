@@ -1,9 +1,15 @@
-"""ECH（Encrypted Client Hello）传输层。
+"""ECH / DoH / SNI 欺骗共用的 curl 传输层。
 
 **为什么需要它。** SNI 墙认的是 ClientHello 里明文的那一段服务器名。
 把这一段加密（ECH）之后，墙看到的只是一个中转域名，正要访问的站点名
 不在这条连接的明文里。规则仓库（``raw.githubusercontent.com``）和各个
 镜像站在某些网络下正是这么被挡住的。
+
+同一套 curl 传输还承接另外两种绕行手段：DoH（``--doh-url``，把域名解析
+交给 HTTPS 上的 DNS 服务，绕开被污染的本地解析器）和 SNI 欺骗（把 URL
+主机名换成伪装名、用 ``--connect-to`` 连回真主机、Host 头保持真名，
+让 TLS 握手里的 SNI 变成伪装的名字）。后者要跳过证书主机名校验，属于
+用户明确打开才启用的选项。
 
 **为什么不是一个纯 Python 的实现。** ECH 发生在 TLS 握手的最前面：
 ClientHello 要先被加密，才能发出去。标准库的 :mod:`ssl` 不给这个口子，
@@ -36,13 +42,17 @@ import subprocess
 import tempfile
 from dataclasses import dataclass, field
 from typing import Any
+from urllib.parse import urlsplit, urlunsplit
 
 __all__ = [
+    "DEFAULT_DOH_URL",
     "EchResponse",
     "EchStatus",
     "ech_status",
+    "find_curl",
     "find_ech_curl",
     "http_get",
+    "prepare_curl_request",
 ]
 
 log = logging.getLogger(__name__)
@@ -66,8 +76,14 @@ USER_ECH_CURL = "~/Applications/curl-ech/bin/curl"
 #: HTTPS 类型的 DNS 记录。系统 curl 走的是系统解析器，查不到就退回去。
 ECH_DEFAULT_TIMEOUT = 20.0
 
+#: 没填 DoH 地址时用的默认解析器。国内直连可用。
+DEFAULT_DOH_URL = "https://doh.pub/dns-query"
+
 #: 探测结果缓存：``{路径: 是否支持 --ech}``。
 _ECH_SUPPORT_CACHE: dict[str, bool] = {}
+
+#: ``curl --help all`` 的输出缓存，一次探测可以回答多个能力问题。
+_HELP_CACHE: dict[str, str] = {}
 
 
 class EchError(RuntimeError):
@@ -105,13 +121,17 @@ class EchResponse:
 
 @dataclass
 class EchStatus:
-    """ECH 现在的状态。给界面回显用。"""
+    """ECH / DoH / SNI 欺骗这一层的状态。给界面回显用。"""
 
     enabled: bool = False
     available: bool = False
     backend: str = "requests"
     curl_path: str = ""
     detail: str = ""
+    ech_enabled: bool = False
+    doh_enabled: bool = False
+    doh_url: str = ""
+    sni_spoof: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -120,18 +140,18 @@ class EchStatus:
             "backend": self.backend,
             "curl_path": self.curl_path,
             "detail": self.detail,
+            "ech_enabled": bool(self.ech_enabled),
+            "doh_enabled": bool(self.doh_enabled),
+            "doh_url": self.doh_url,
+            "sni_spoof": self.sni_spoof,
         }
 
 
-def _curl_supports_ech(path: str) -> bool:
-    """这个 curl 认不认 ``--ech``。
-
-    只跑一次 ``--help all`` 看选项表里有没有它——这是能力探测，不是拿
-    命令输出当数据源。探测过了就缓存起来，别每次请求都跑一遍。
-    """
-    if path in _ECH_SUPPORT_CACHE:
-        return _ECH_SUPPORT_CACHE[path]
-    supported = False
+def _curl_help_text(path: str) -> str:
+    """这个 curl 的 ``--help all``，只跑一次。"""
+    if path in _HELP_CACHE:
+        return _HELP_CACHE[path]
+    text = ""
     try:
         result = subprocess.run(  # noqa: S603 - 路径是固定候选或用户自己填的
             [path, "--help", "all"],
@@ -140,16 +160,32 @@ def _curl_supports_ech(path: str) -> bool:
             check=False,
         )
         text = (result.stdout or b"").decode("utf-8", errors="replace")
-        supported = "--ech" in text
     except (OSError, subprocess.SubprocessError) as exc:
-        log.debug("ech probe failed for %s: %s", path, exc)
-        supported = False
+        log.debug("curl help probe failed for %s: %s", path, exc)
+    _HELP_CACHE[path] = text
+    return text
+
+
+def _curl_supports(path: str, required: tuple[str, ...] | list[str]) -> bool:
+    """这个 curl 是不是支持要求的选项。
+
+    只用来判断能力——选项表里有没有这些开关，不是拿命令输出当数据源。
+    """
+    text = _curl_help_text(path)
+    return all(flag in text for flag in required)
+
+
+def _curl_supports_ech(path: str) -> bool:
+    """这个 curl 认不认 ``--ech``（保留给老的测试和调用方）。"""
+    if path in _ECH_SUPPORT_CACHE:
+        return _ECH_SUPPORT_CACHE[path]
+    supported = _curl_supports(path, ("--ech",))
     _ECH_SUPPORT_CACHE[path] = supported
     return supported
 
 
-def find_ech_curl(preferred: str = "") -> tuple[str, str]:
-    """找一个支持 ECH 的 curl。返回 ``(路径, 说明)``，路径为空就是没有。"""
+def find_curl(preferred: str = "", required: tuple[str, ...] = ()) -> tuple[str, str]:
+    """找一个支持全部 ``required`` 选项的 curl。返回 ``(路径, 说明)``。"""
     tried: list[str] = []
     candidates: list[str] = []
     if preferred:
@@ -169,26 +205,79 @@ def find_ech_curl(preferred: str = "") -> tuple[str, str]:
         if not os.path.isfile(path) or not os.access(path, os.X_OK):
             tried.append(f"{path}（没有这个文件）")
             continue
-        if _curl_supports_ech(path):
-            return path, f"{path} 支持 --ech"
-        tried.append(f"{path}（不支持 --ech）")
+        if _curl_supports(path, required):
+            label = "、".join(required) if required else "curl"
+            return path, f"{path} 支持 {label}"
+        missing = [flag for flag in required if flag not in _curl_help_text(path)]
+        tried.append(f"{path}（不支持 {'、'.join(missing) or '所需选项'}）")
 
     return "", "；".join(tried[:4]) or "本机没有 curl"
 
 
-def ech_status(enabled: bool = False, curl_path: str = "") -> EchStatus:
-    """现在的 ECH 状态。开着但没有能用的 curl 时，``available`` 是假的。"""
-    enabled = bool(enabled)
-    path, detail = find_ech_curl(curl_path)
-    if not enabled:
-        return EchStatus(enabled=False, available=bool(path),
-                         backend="requests", curl_path=path,
-                         detail=f"已关闭。{detail}" if path else detail)
+def find_ech_curl(preferred: str = "") -> tuple[str, str]:
+    """找一个支持 ECH 的 curl。返回 ``(路径, 说明)``，路径为空就是没有。"""
+    return find_curl(preferred, ("--ech",))
+
+
+def ech_status(enabled: bool = False, curl_path: str = "", *,
+               doh_enabled: bool = False, doh_url: str = "",
+               sni_spoof: str = "") -> EchStatus:
+    """现在的传输层状态。
+
+    ``enabled`` 是 ECH 开关；``doh_enabled`` / ``sni_spoof`` 是后加的两种
+    绕行手段。任何一个开着时都需要一个本机 curl；没有就如实说没开成。
+    """
+    ech_on = bool(enabled)
+    doh_on = bool(doh_enabled)
+    doh = str(doh_url or "").strip() or DEFAULT_DOH_URL
+    sni = str(sni_spoof or "").strip()
+    sni_on = bool(sni)
+    any_on = ech_on or doh_on or sni_on
+
+    required: list[str] = []
+    if ech_on:
+        required.append("--ech")
+    if doh_on:
+        required.append("--doh-url")
+    if sni_on:
+        required.append("--connect-to")
+
+    names: list[str] = []
+    if ech_on:
+        names.append("ECH")
+    if doh_on:
+        names.append("DoH")
+    if sni_on:
+        names.append("SNI 欺骗")
+
+    if not any_on:
+        path, detail = find_curl(curl_path, ())
+        return EchStatus(
+            enabled=False, available=bool(path), backend="requests",
+            curl_path=path, detail=f"已关闭。{detail}" if path else detail,
+            ech_enabled=False, doh_enabled=False, doh_url=doh if doh_enabled else "",
+            sni_spoof=sni,
+        )
+
+    path, detail = find_curl(curl_path, tuple(required))
     if not path:
-        return EchStatus(enabled=True, available=False, backend="requests",
-                         curl_path="", detail=f"开着，但没有支持 ECH 的 curl：{detail}")
-    return EchStatus(enabled=True, available=True, backend="curl",
-                     curl_path=path, detail=f"用 {path} 发 ECH 请求")
+        if ech_on and not doh_on and not sni_on:
+            text = f"开着，但没有支持 ECH 的 curl：{detail}"
+        else:
+            text = f"开着，但没有可用的 curl：{detail}"
+        return EchStatus(
+            enabled=True, available=False, backend="requests",
+            curl_path="", detail=text,
+            ech_enabled=ech_on, doh_enabled=doh_on,
+            doh_url=doh if doh_on else "", sni_spoof=sni,
+        )
+    return EchStatus(
+        enabled=True, available=True, backend="curl",
+        curl_path=path,
+        detail=f"用 {path} 发{'/'.join(names)} 请求",
+        ech_enabled=ech_on, doh_enabled=doh_on,
+        doh_url=doh if doh_on else "", sni_spoof=sni,
+    )
 
 
 def _requests_get(url: str, *, headers: dict[str, str], timeout: float,
@@ -211,23 +300,75 @@ def _requests_get(url: str, *, headers: dict[str, str], timeout: float,
     )
 
 
+def prepare_curl_request(
+    url: str,
+    headers: dict[str, str] | None = None,
+    *,
+    verify: bool = True,
+    sni_spoof: str = "",
+) -> tuple[str, dict[str, str], str, bool]:
+    """算出 curl 要请求的地址、头、``--connect-to`` 与校验开关。
+
+    SNI 欺骗：URL 的主机名换成伪装名（TLS 握手里的 SNI 跟着换），再用
+    ``--connect-to`` 把连接指回真正的主机，Host 头保持真名。证书是真站点
+    的，主机名校验必然对不上，所以这时把 ``verify`` 关掉。
+    """
+    request_url = str(url or "")
+    request_headers = dict(headers or {})
+    connect_to = ""
+    sni = str(sni_spoof or "").strip()
+    if sni:
+        try:
+            parts = urlsplit(request_url)
+        except ValueError:
+            parts = None
+        if parts and parts.scheme.lower() == "https" and parts.hostname:
+            real_host = parts.hostname
+            if sni.lower() != real_host.lower():
+                port = parts.port or 443
+                if not any(key.lower() == "host" for key in request_headers):
+                    request_headers["Host"] = (
+                        real_host if port == 443 else f"{real_host}:{port}")
+                netloc = sni if port == 443 else f"{sni}:{port}"
+                request_url = urlunsplit((parts.scheme, netloc,
+                                          parts.path or "/", parts.query, ""))
+                connect_to = f"{sni}:{port}:{real_host}:{port}"
+                verify = False
+    return request_url, request_headers, connect_to, verify
+
+
 def _curl_request(url: str, *, headers: dict[str, str], timeout: float,
                   verify: bool, curl_path: str,
-                  json_body: Any = None) -> EchResponse:
-    """用支持 ECH 的 curl 发一个请求。
+                  json_body: Any = None, ech: bool = False,
+                  doh_url: str = "", sni_spoof: str = "") -> EchResponse:
+    """用 curl 发一个请求（ECH / DoH / SNI 欺骗都走这一条）。
 
     响应体落到临时文件，状态码和类型从 ``--write-out`` 拿——这样不必把
     整个响应塞进命令行参数（URL 里的特殊字符会出事），也不用自己解析
     分块编码。
+
+    SNI 欺骗会改写请求用的 URL 主机名，再用 ``--connect-to`` 把连接指回
+    真正的主机，并带上 ``Host`` 头。证书是真正站点的，SNI 换成伪装名后
+    主机名校验必然对不上，所以这个开关打开时就等于接受跳过证书校验。
     """
+    request_url, request_headers, connect_to, verify = prepare_curl_request(
+        url, headers, verify=verify, sni_spoof=sni_spoof)
+
     body_file = tempfile.NamedTemporaryFile(prefix="skycm-ech-", suffix=".bin",
                                             delete=False)
     body_path = body_file.name
     body_file.close()
 
-    command = [
-        curl_path,
-        "--ech",
+    command = [curl_path]
+    if ech:
+        command.append("--ech")
+    if doh_url:
+        command.extend(["--doh-url", doh_url])
+        if not verify:
+            command.append("--doh-insecure")
+    if connect_to:
+        command.extend(["--connect-to", connect_to])
+    command.extend([
         "--silent",
         "--show-error",
         "--location",
@@ -235,40 +376,30 @@ def _curl_request(url: str, *, headers: dict[str, str], timeout: float,
         "--max-time", str(int(max(1.0, timeout))),
         "--write-out", "\n%{http_code}\n%{content_type}",
         "--output", body_path,
-    ]
-    for key, value in (headers or {}).items():
+    ])
+    for key, value in request_headers.items():
         command.extend(["--header", f"{key}: {value}"])
     if not verify:
         command.append("--insecure")
+    payload: bytes | None = None
     if json_body is not None:
         payload = json.dumps(json_body, ensure_ascii=False).encode("utf-8")
         command.extend(["--header", "Content-Type: application/json"])
         command.extend(["--data-binary", "@-"])
-        try:
-            result = subprocess.run(  # noqa: S603 - 参数是拼出来的，没有 shell
-                command,
-                input=payload,
-                capture_output=True,
-                timeout=max(5.0, timeout) + 10.0,
-                check=False,
-            )
-        except (OSError, subprocess.SubprocessError) as exc:
-            _unlink(body_path)
-            log.warning("ECH 请求失败 %s: %s", url, exc)
-            return EchResponse(status_code=0, url=url, error=str(exc))
-    else:
-        command.append(url)
-        try:
-            result = subprocess.run(  # noqa: S603 - 参数是拼出来的，没有 shell
-                command,
-                capture_output=True,
-                timeout=max(5.0, timeout) + 10.0,
-                check=False,
-            )
-        except (OSError, subprocess.SubprocessError) as exc:
-            _unlink(body_path)
-            log.warning("ECH 请求失败 %s: %s", url, exc)
-            return EchResponse(status_code=0, url=url, error=str(exc))
+    command.append(request_url)
+    run_kwargs: dict[str, Any] = {
+        "capture_output": True,
+        "timeout": max(5.0, timeout) + 10.0,
+        "check": False,
+    }
+    if payload is not None:
+        run_kwargs["input"] = payload
+    try:
+        result = subprocess.run(command, **run_kwargs)  # noqa: S603 - 没有 shell
+    except (OSError, subprocess.SubprocessError) as exc:
+        _unlink(body_path)
+        log.warning("curl 请求失败 %s: %s", url, exc)
+        return EchResponse(status_code=0, url=url, error=str(exc))
 
     try:
         content = b""
@@ -316,14 +447,17 @@ def http_get(
     verify: bool = True,
     ech_enabled: bool = False,
     ech_curl: str = "",
+    doh_enabled: bool = False,
+    doh_url: str = "",
+    sni_spoof: str = "",
     json_body: Any = None,
     fallback: Any = None,
 ) -> EchResponse:
     """发一个请求。
 
-    ``ech_enabled`` 关着，或者本机没有支持 ECH 的 curl，就走
-    :mod:`requests`（或者 ``fallback`` 给的那个）；开着且有能用的 curl，
-    就走 ECH 那条路。两种情况返回同一个形状。
+    ECH、DoH、SNI 欺骗任意一种开着且本机有合适的 curl 时，请求交给 curl
+    去发；都关着（或者没有可用的 curl）就走 :mod:`requests`（或者
+    ``fallback`` 给的那个）。两种情况返回同一个形状。
 
     ``fallback`` 是给测试用的：它接 ``(url, headers, timeout, verify)``，
     返回同样的 :class:`EchResponse`。有了它，注入的假 session 在两条路上
@@ -334,13 +468,23 @@ def http_get(
         return EchResponse(status_code=0, error="空的地址")
     request_headers = dict(headers or {})
 
-    if ech_enabled:
-        path, detail = find_ech_curl(ech_curl)
+    doh = (doh_url or DEFAULT_DOH_URL).strip() if doh_enabled else ""
+    sni = str(sni_spoof or "").strip()
+    if ech_enabled or doh or sni:
+        required: list[str] = []
+        if ech_enabled:
+            required.append("--ech")
+        if doh:
+            required.append("--doh-url")
+        if sni:
+            required.append("--connect-to")
+        path, detail = find_curl(ech_curl, tuple(required))
         if path:
-            return _curl_request(url, headers=request_headers, timeout=timeout,
-                                 verify=verify, curl_path=path,
-                                 json_body=json_body)
-        log.warning("ECH 开着但没有可用的 curl：%s", detail)
+            return _curl_request(
+                url, headers=request_headers, timeout=timeout,
+                verify=verify, curl_path=path, json_body=json_body,
+                ech=bool(ech_enabled), doh_url=doh, sni_spoof=sni)
+        log.warning("网络绕行开着但没有可用的 curl：%s", detail)
 
     if fallback is not None:
         try:

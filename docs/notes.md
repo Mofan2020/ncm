@@ -4200,3 +4200,63 @@ B 站播放器的点赞按钮之前只切换文字，没有状态样式；而且
   ``tests/test_bili_player_window.py`` 新增点赞文案/红色样式检查与
   ``renderStats`` + ``toggleLike`` 的 Node 行为测试（已赞其实红、点一下取消、再点一下回来）
 - 播放窗口与主窗口的评论排序、新建收藏夹相关测试继续通过
+
+## 2026-12-16 · 番组计划直接播与 DoH / SNI 欺骗（v3.39.0）
+
+### 番组计划详情里直接播
+
+番剧详情页的每一行新增「播放」按钮，走新桥接方法
+`resolve_bangumi_source_episode(titles, episode, number, index)`：
+后端 `BangumiBridge.resolve_episode_source()` 依次拿中文名、原名、罗马字去搜当前规则，
+挑最像的命中（完全同名 > 包含 > 第一条），用第一条线路的剧集按集数（`第N集`/`第N话`
+或标题数字）或 Bangumi 集号对应的下标选一集，再调既有的 `rule_streams()` 取地址。
+`rule_streams()` 返回的 `play_url` 已经带上本地 `/bgm-media` 代理和 Referer，前端直接把它
+交给播放器；搜不到、页面没有剧集、没有这一集分别回 `bangumi.source_no_hits`、
+`bangumi.source_no_chapters`、`bangumi.source_no_episode`，界面在同一行状态里显示。
+
+### DoH 与 SNI 欺骗
+
+传输层还是 `src/core/ech.py`，curl 的能力探测改成通用的 `find_curl(preferred, required)`
+（按 `--ech` / `--doh-url` / `--connect-to` 查 `--help all`），`ech_status()` 多了
+`doh_enabled`、`doh_url`、`sni_spoof`，`http_get()` 新增同名参数。开关放在设置的
+`bangumi` 段：`doh_enabled`、`doh_url`（留空用 `https://doh.pub/dns-query`）、
+`sni_spoof_enabled`、`sni_spoof`（归一化成主机名）。`Fetcher` 与 `BangumiClient`
+在任意一项开启时都走 curl；`save_source_settings()` 接收这四个键、保存后重建 client
+并把开关推给媒体服务器。
+
+SNI 欺骗的做法：把 HTTPS URL 的主机名换成伪装名（TLS 握手的 SNI 跟着换），用
+`--connect-to 伪装名:端口:真主机:端口` 把连接指回真主机，同时保留 `Host: 真主机`。
+证书是真站点的，主机名校验必然对不上，所以这时强制 `--insecure`；提示文案在面板里
+写明这一点。顺带修了 `_curl_request` 带 JSON 体（POST）时命令行漏掉 URL 的旧问题，
+并在 `tests/test_bangumi_ech.py` 的探测缓存清理里加上 `_HELP_CACHE`。
+
+媒体服务器 `/bgm-media` 在 DoH / SNI 欺骗开启时改走 curl 流式转发：`--dump-header`
+把响应头写到临时文件，`--output -` 的 stdout 按块写回本地客户端，Range 头照转，
+206 与 `Content-Range` 保留；curl 不可用时退回原来的 `requests` 路径。ECH 也共用
+这套转发。
+
+限制：SNI 欺骗要求目标站点接受伪装的主机名，按 SNI 路由的 CDN 会拒绝（实测直接对
+Cloudflare 上的 `api.bangumi.lat` 伪装 `www.bing.com` 返回 400）；`--location` 跟随跨主机
+跳转时自定义 Host 头仍可能对不上。DoH 用真实 curl 对 `https://example.com` 实测过
+200；SNI 欺骗的真实网络效果还需要在能用的目标站点上验证。
+
+### 播放源面板的接线修复
+
+`bgmSourceEnhance.init()` 之前从来没被调用，ECH 开关、批量下载、弹幕开关的监听器
+其实都没绑上。现在 `renderSettings()`（打开面板回显设置时）会先调 `init()`，并补上
+DoH、SNI 欺骗两个开关和两个输入框的 `change` 监听；状态区改用
+`bangumi.source_net_*` 统一显示三种绕行手段的结果。
+
+### 验证
+
+- 全量 `pytest`：2167 passed, 7 skipped；`.venv/bin/python -m ruff check .` 全部通过
+- `node scripts/check-bangumi-js.mjs`：在真实 `app.js` 上跑通「每集有播放按钮 → 点播放
+  调用 `resolve_bangumi_source_episode` → 播放器拿到 `play_url`」，原有检查全绿
+- `node scripts/check-bili-folder-and-relations.mjs` 通过
+- 新增 `tests/test_bangumi_net_options.py`（假 curl 验证 `--doh-url`、SNI 改写 URL /
+  `--connect-to` / `Host` / `--insecure`、POST 带 URL、设置落盘与非法值丢弃）、
+  `tests/test_bangumi_rule_playback.py`（标题挑选、线路与集数选择、搜索结果兜底、
+  错误 key）、`tests/test_bangumi_media.py` 三条 curl 流式代理测试（200、206 Range、
+  无 curl 时退回 requests）
+- 真实网络只读验证：系统 curl 加 `--doh-url https://doh.pub/dns-query` 请求
+  `https://example.com` 返回 200

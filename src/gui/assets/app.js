@@ -16066,7 +16066,7 @@ function renderBangumiDetail() {
 
     if (episodesEl) {
         episodesEl.innerHTML = '';
-        bangumiState.episodes.forEach((ep) => {
+        bangumiState.episodes.forEach((ep, index) => {
             const row = document.createElement('div');
             row.className = 'bangumi-episode';
             const name = document.createElement('span');
@@ -16091,6 +16091,14 @@ function renderBangumiDetail() {
                 date.textContent = ep.airdate;
                 row.appendChild(date);
             }
+            const play = document.createElement('button');
+            play.className = 'btn btn-sm btn-primary';
+            play.type = 'button';
+            play.textContent = t('bangumi.play');
+            play.addEventListener('click', () => {
+                playBangumiEpisodeFromSource(ep, index);
+            });
+            row.appendChild(play);
             const action = document.createElement('button');
             action.className = 'btn btn-sm btn-secondary';
             action.type = 'button';
@@ -16179,19 +16187,14 @@ function openBangumiLink(url) {
  * 资源站大多只把文件发给带着自己 Referer 的请求，网页里的 video 元素
  * 没法设 Referer，所以走本地媒体代理转发。
  */
-function playBangumiUrl(url, label) {
-    if (!url) return;
+function startBangumiPlayer(src, label) {
+    if (!src) return;
     const box = document.getElementById('bangumi-player');
     const video = document.getElementById('bangumi-player-video');
     const name = document.getElementById('bangumi-player-name');
     if (!box || !video) return;
-    const base = state.mediaBaseUrl;
-    if (!base) {
-        showToast('error', t('bangumi.play_failed'));
-        return;
-    }
-    video.src = base + '/bgm-media?u=' + encodeURIComponent(url);
-    if (name) name.textContent = label || url;
+    video.src = src;
+    if (name) name.textContent = label || src;
     box.hidden = false;
     try {
         const started = video.play();
@@ -16206,6 +16209,16 @@ function playBangumiUrl(url, label) {
     }
 }
 
+function playBangumiUrl(url, label) {
+    if (!url) return;
+    const base = state.mediaBaseUrl;
+    if (!base) {
+        showToast('error', t('bangumi.play_failed'));
+        return;
+    }
+    startBangumiPlayer(base + '/bgm-media?u=' + encodeURIComponent(url), label);
+}
+
 /** 关掉内联播放器。 */
 function closeBangumiPlayer() {
     const box = document.getElementById('bangumi-player');
@@ -16216,6 +16229,56 @@ function closeBangumiPlayer() {
         video.load();
     }
     if (box) box.hidden = true;
+}
+
+/** 从播放源直接播一集：按番名搜规则、选集、取地址。 */
+async function playBangumiEpisodeFromSource(episode, index) {
+    const subject = bangumiState.subject;
+    const stateEl = document.getElementById('bangumi-play-state');
+    if (!subject) return;
+    const titles = [];
+    [subject.name_cn, subject.name, subject.name_original, subject.title].forEach((value) => {
+        const text = String(value || '').trim();
+        if (text && titles.indexOf(text) < 0) titles.push(text);
+    });
+    if (!titles.length) {
+        if (stateEl) stateEl.textContent = t('bangumi.rule_keyword_empty');
+        return;
+    }
+    if (stateEl) stateEl.textContent = t('bangumi.source_looking_stream');
+    try {
+        const result = await state.api.resolve_bangumi_source_episode(
+            titles,
+            String((episode && (episode.label || episode.name_cn || episode.name)) || ''),
+            Number((episode && (episode.ep || episode.sort)) || 0) || 0,
+            Number(index) || 0
+        );
+        if (!result || !result.success) {
+            if (stateEl) stateEl.textContent = t((result && result.error_key) || 'error.network');
+            return;
+        }
+        const streams = result.items || [];
+        if (!streams.length) {
+            if (stateEl) stateEl.textContent = t('bangumi.source_no_stream');
+            return;
+        }
+        const stream = streams[0] || {};
+        const src = stream.play_url || stream.url || '';
+        if (!src) {
+            if (stateEl) stateEl.textContent = t('bangumi.source_no_stream');
+            return;
+        }
+        const title = subject.name_cn || subject.name || '';
+        const episodeName = (episode && (episode.label || episode.name_cn || episode.name)) || '';
+        startBangumiPlayer(src, title + ' · ' + episodeName);
+        if (stateEl) {
+            const hitName = result.hit && result.hit.name ? result.hit.name : '';
+            const chapterName = result.chapter && result.chapter.title ? result.chapter.title : '';
+            stateEl.textContent = [hitName, chapterName].filter(Boolean).join(' · ');
+        }
+    } catch (err) {
+        if (stateEl) stateEl.textContent = t('error.network');
+    }
 }
 
 /** 某一集的下载链接。 */

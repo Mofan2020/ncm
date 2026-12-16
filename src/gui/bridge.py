@@ -2614,6 +2614,15 @@ class GuiBridge:
         """从剧集页取播放地址（已转成本地代理地址）。"""
         return self.bangumi.rule_streams(url, rule_name=rule_name, repo=repo)
 
+    def resolve_bangumi_source_episode(self, titles: list[str] | str, episode: str = "",
+                                       number: int = 0, index: int = 0,
+                                       rule_name: str = "",
+                                       repo: str = "") -> dict[str, Any]:
+        """番组计划条目直接播：搜规则、选集、取播放地址。"""
+        return self.bangumi.resolve_episode_source(
+            titles, episode=episode, number=number, index=index,
+            rule_name=rule_name, repo=repo)
+
     def get_bangumi_ech_status(self) -> dict[str, Any]:
         """ECH 能不能用：本机有没有支持 ECH 的 curl。"""
         return self.bangumi.ech_status()

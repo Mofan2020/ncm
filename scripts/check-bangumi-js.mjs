@@ -262,6 +262,18 @@ const harness = `
                 results.calls.push('open:' + url);
                 return Promise.resolve(true);
             },
+            resolve_bangumi_source_episode: (titles, episode, number, index) => {
+                results.playRequest = {titles: titles, episode: episode,
+                                       number: number, index: index};
+                results.calls.push('play-source:' + number);
+                return Promise.resolve({
+                    success: true,
+                    items: [{url: 'https://cdn.test/2.m3u8',
+                             play_url: 'http://127.0.0.1:9199/bgm-media?u=2'}],
+                    hit: {name: '葬送的芙莉莲'},
+                    chapter: {title: '第2集'},
+                });
+            },
         };
 
         // ---- 1: search ---------------------------------------------------
@@ -479,6 +491,26 @@ const harness = `
         closeBangumiPlayer();
         results.playerClosed = playerBox ? !!playerBox.hidden : false;
 
+        // ---- 26: an episode plays through the rule source -----------------
+        bangumiState.subject = {
+            id: 400602, name: 'Sousou no Frieren', name_cn: '葬送的芙莉莲',
+            name_original: '葬送のフリーレン',
+        };
+        bangumiState.episodes = episodes;
+        renderBangumiDetail();
+        const episodeRows = document.getElementById('bangumi-episodes');
+        const firstRow = episodeRows.children.length ? episodeRows.children[0] : null;
+        results.episodeButtonTexts = firstRow
+            ? firstRow.children.filter((child) => child.tagName === 'BUTTON')
+                .map((child) => child.textContent)
+            : [];
+        await playBangumiEpisodeFromSource(episodes[1], 1);
+        results.playRequestSeen = results.playRequest || null;
+        results.playSrc = (document.getElementById('bangumi-player-video') || {}).src || '';
+        results.playName = (document.getElementById('bangumi-player-name') || {}).textContent || '';
+        results.playState = (document.getElementById('bangumi-play-state') || {}).textContent || '';
+        results.playerVisibleAfterPlay = playerBox ? !playerBox.hidden : false;
+
         // A busy queue keeps a polling timer alive; node will not exit while
         // one is pending, so the harness stops it before it returns.
         if (bangumiQueueState.timer) {
@@ -575,6 +607,23 @@ check('播放器走的是本地代理',
 check('播放器带上了名字', results.playerName === '直链站', results.playerName);
 check('关掉播放器就收起来了', results.playerClosed === true,
       String(results.playerClosed));
+check('每集都有播放按钮', (results.episodeButtonTexts || []).includes('bangumi.play'),
+      (results.episodeButtonTexts || []).join(','));
+check('点播放时把番名和集数交给了 bridge',
+      !!results.playRequestSeen
+      && results.playRequestSeen.number === 2
+      && results.playRequestSeen.index === 1
+      && (results.playRequestSeen.titles || []).includes('葬送的芙莉莲')
+      && results.playRequestSeen.episode === '不见得一定是靠魔法…',
+      JSON.stringify(results.playRequestSeen));
+check('播放源地址直接进了播放器',
+      results.playSrc === 'http://127.0.0.1:9199/bgm-media?u=2',
+      String(results.playSrc || ''));
+check('播放状态显示了命中的条目和集',
+      results.playState === '葬送的芙莉莲 · 第2集',
+      String(results.playState || ''));
+check('播放源播放后播放器露出来了', results.playerVisibleAfterPlay === true,
+      String(results.playerVisibleAfterPlay));
 
 if (failures.length) {
     console.error(`\n${failures.length} check(s) failed.`);

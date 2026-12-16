@@ -236,8 +236,17 @@ class BangumiSettings:
     #: 有一个支持 ECH 的 curl，而且每个请求多花几十毫秒。该由用户自己决定。
     ech_enabled: bool = False
     #: 指定用哪个 curl。空表示自己找（Homebrew 的 keg-only 路径、
-    #: 系统自带的）。
+    #: 系统自带的）。DoH 和 SNI 欺骗也用同一个 curl。
     ech_curl: str = ""
+    #: 用 DoH（DNS over HTTPS）解析域名，绕开被污染的本地 DNS。默认关。
+    doh_enabled: bool = False
+    #: DoH 服务地址；留空用内置的默认解析器。
+    doh_url: str = ""
+    #: SNI 欺骗开关。打开后对 HTTPS 请求把 TLS SNI 换成一个伪装主机名，
+    #: 连接仍指向真正的主机。会跳过证书域名校验。
+    sni_spoof_enabled: bool = False
+    #: 伪装用的 SNI 主机名（例如 www.bing.com）。
+    sni_spoof: str = ""
 
 
 @dataclass
@@ -788,6 +797,11 @@ class Settings:
         bangumi.active_rule = str(bangumi.active_rule or "").strip()[:80]
         bangumi.ech_enabled = _as_bool(bangumi.ech_enabled)
         bangumi.ech_curl = str(bangumi.ech_curl or "").strip()[:400]
+        bangumi.doh_enabled = _as_bool(bangumi.doh_enabled)
+        doh_url = str(bangumi.doh_url or "").strip()[:400]
+        bangumi.doh_url = doh_url if doh_url.startswith(("http://", "https://")) else ""
+        bangumi.sni_spoof_enabled = _as_bool(bangumi.sni_spoof_enabled)
+        bangumi.sni_spoof = _clean_host(bangumi.sni_spoof)[:120]
 
         pixiv = self._data.pixiv
         mode = str(pixiv.nsfw_mode or "").strip().lower()

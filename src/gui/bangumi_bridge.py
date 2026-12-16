@@ -19,6 +19,7 @@ operation -- no request leaves the machine for it.
 from __future__ import annotations
 
 import logging
+import re
 from typing import Any
 
 from src.core.bangumi import (
@@ -32,6 +33,83 @@ from src.core.bangumi_store import BangumiCache, BangumiStore
 __all__ = ["BangumiBridge"]
 
 log = logging.getLogger(__name__)
+
+#: 标题归一化时抹掉的符号。只留下文字、数字和字母，用来比较两个名字像不像。
+_TITLE_PUNCT = re.compile(r"[\s·・:：,，.。!！?？\-_—~～()（）\[\]【】《》<>“”\"'、/\\]+")
+
+
+def _title_key(text: str) -> str:
+    return _TITLE_PUNCT.sub("", str(text or "").lower())
+
+
+def _pick_rule_hit(hits: list[Any], terms: list[str]) -> Any:
+    """从搜索结果里挑最像的那一条：完全同名 > 包含 > 第一条。"""
+    keys = [key for key in (_title_key(term) for term in terms) if key]
+    best = hits[0]
+    best_score = 9
+    for hit in hits:
+        name = _title_key(getattr(hit, "name", ""))
+        score = 2
+        if keys:
+            if name and name in keys:
+                score = 0
+            elif any(name and key and (name in key or key in name) for key in keys):
+                score = 1
+        if score < best_score:
+            best, best_score = hit, score
+            if score == 0:
+                break
+    return best
+
+
+def _chapter_number(title: str) -> int | None:
+    """从「第 3 集」「03话」里取集数。取不到返回 None。"""
+    match = re.search(r"第\s*(\d+)\s*[集话話期]", title)
+    if match:
+        return int(match.group(1))
+    match = re.search(r"(?<!\d)(\d{1,4})(?!\d)", title)
+    return int(match.group(1)) if match else None
+
+
+def _pick_rule_chapter(chapters: list[Any], *, episode: str = "",
+                       number: int = 0, index: int = 0) -> Any | None:
+    """在剧集列表里找要播的那一集。
+
+    多条线路时只用第一条线路（大多数站点第一条就是主线路），否则
+    同一集会在列表里出现两次，按序号取就会取到另一条线路。
+    """
+    if not chapters:
+        return None
+    first_group = chapters[0].group
+    group = [item for item in chapters if item.group == first_group]
+    if not group:
+        return chapters[0]
+
+    label = str(episode or "").strip()
+    if label:
+        if label.isdigit() and not number:
+            number = int(label)
+        elif not label.isdigit():
+            key = _title_key(label)
+            for item in group:
+                title_key = _title_key(item.title)
+                if key and title_key and (key == title_key or key in title_key
+                                          or title_key in key):
+                    return item
+
+    want = int(number or 0)
+    if want > 0:
+        for item in group:
+            if _chapter_number(item.title) == want:
+                return item
+        if 1 <= want <= len(group):
+            return group[want - 1]
+        return None
+
+    pos = int(index or 0)
+    if 0 <= pos < len(group):
+        return group[pos]
+    return None
 
 
 class BangumiBridge:
@@ -59,6 +137,27 @@ class BangumiBridge:
     def set_settings(self, settings: Any) -> None:
         """Hand the settings over so the client can follow the config."""
         self._settings = settings
+        self._sync_media_bangumi()
+
+    def _sync_media_bangumi(self) -> None:
+        """把番剧的证书校验和网络绕行开关推给媒体服务器。"""
+        cfg = self._cfg()
+        try:
+            from src.core.mediaserver import get_media_server
+
+            media = get_media_server()
+            media.set_bangumi_ssl_verify(
+                not bool(getattr(cfg, "skip_ssl_verify", False)))
+            media.set_bangumi_network(
+                ech_enabled=bool(getattr(cfg, "ech_enabled", False)),
+                ech_curl=str(getattr(cfg, "ech_curl", "") or ""),
+                doh_enabled=bool(getattr(cfg, "doh_enabled", False)),
+                doh_url=str(getattr(cfg, "doh_url", "") or ""),
+                sni_spoof=(str(getattr(cfg, "sni_spoof", "") or "")
+                           if bool(getattr(cfg, "sni_spoof_enabled", False)) else ""),
+            )
+        except Exception:  # noqa: BLE001 - 服务器还没起也没关系
+            pass
 
     def set_webview(self, webview_module: Any) -> None:
         """把 webview 模块交过来。
@@ -120,7 +219,11 @@ class BangumiBridge:
             self._client = BangumiClient(
                 f"https://{host}", min_interval=interval, verify=verify,
                 ech_enabled=bool(getattr(cfg, "ech_enabled", False)),
-                ech_curl=str(getattr(cfg, "ech_curl", "") or ""))
+                ech_curl=str(getattr(cfg, "ech_curl", "") or ""),
+                doh_enabled=bool(getattr(cfg, "doh_enabled", False)),
+                doh_url=str(getattr(cfg, "doh_url", "") or ""),
+                sni_spoof_enabled=bool(getattr(cfg, "sni_spoof_enabled", False)),
+                sni_spoof=str(getattr(cfg, "sni_spoof", "") or ""))
         return self._client
 
     @property
@@ -608,6 +711,10 @@ class BangumiBridge:
             interval=float(pick("request_interval", 0.0) or 0.0),
             ech_enabled=bool(pick("ech_enabled", False)),
             ech_curl=str(pick("ech_curl", "") or ""),
+            doh_enabled=bool(pick("doh_enabled", False)),
+            doh_url=str(pick("doh_url", "") or ""),
+            sni_spoof_enabled=bool(pick("sni_spoof_enabled", False)),
+            sni_spoof=str(pick("sni_spoof", "") or ""),
         )
 
     def _rule_library(self, *, override: dict | None = None):
@@ -679,17 +786,26 @@ class BangumiBridge:
             "default_repo": KAZUMI_RULES_REPO,
             "ech_enabled": ech_enabled,
             "ech_curl": ech_curl,
+            "doh_enabled": bool(getattr(cfg, "doh_enabled", False)),
+            "doh_url": str(getattr(cfg, "doh_url", "") or ""),
+            "sni_spoof_enabled": bool(getattr(cfg, "sni_spoof_enabled", False)),
+            "sni_spoof": str(getattr(cfg, "sni_spoof", "") or ""),
             "ech": self.ech_status(),
         }
 
     def ech_status(self) -> dict[str, Any]:
-        """ECH 现在能不能用。界面拿它显示「本机没有支持 ECH 的 curl」这类话。"""
+        """ECH / DoH / SNI 欺骗现在能不能用。"""
         from src.core import ech
 
         cfg = self._cfg()
         status = ech.ech_status(
             enabled=bool(getattr(cfg, "ech_enabled", False)),
-            curl_path=str(getattr(cfg, "ech_curl", "") or ""))
+            curl_path=str(getattr(cfg, "ech_curl", "") or ""),
+            doh_enabled=bool(getattr(cfg, "doh_enabled", False)),
+            doh_url=str(getattr(cfg, "doh_url", "") or ""),
+            sni_spoof=(str(getattr(cfg, "sni_spoof", "") or "")
+                       if bool(getattr(cfg, "sni_spoof_enabled", False)) else ""),
+        )
         return status.to_dict()
 
     def save_source_settings(self, values: dict | None = None) -> dict[str, Any]:
@@ -703,7 +819,8 @@ class BangumiBridge:
             return {"success": False, "error_key": "error.unknown"}
 
         allowed = {"source_enabled", "auto_mirror", "skip_ssl_verify",
-                   "active_rule", "rule_repos", "ech_enabled", "ech_curl"}
+                   "active_rule", "rule_repos", "ech_enabled", "ech_curl",
+                   "doh_enabled", "doh_url", "sni_spoof_enabled", "sni_spoof"}
         applied: dict[str, Any] = {}
         for key in allowed:
             if key not in values:
@@ -716,15 +833,10 @@ class BangumiBridge:
             log.warning("bangumi source settings not saved: %s", exc)
             return {"success": False, "error_key": "error.unknown"}
 
-        cfg = self._cfg()
-        # 证书校验这个开关同时要作用到媒体服务器那头
-        try:
-            from src.core.mediaserver import get_media_server
-
-            get_media_server().set_bangumi_ssl_verify(
-                not bool(getattr(cfg, "skip_ssl_verify", False)))
-        except Exception:  # noqa: BLE001 - 服务器还没起也没关系
-            pass
+        # 主机名、请求间隔、传输层开关都在 client 建的时候读走，改完要重来一次。
+        self._client = None
+        # 证书校验与传输层开关同时要作用到媒体服务器那头
+        self._sync_media_bangumi()
 
         return self.source_settings()
 
@@ -1043,6 +1155,71 @@ class BangumiBridge:
             "referer": referer,
             "page": url,
         }
+
+    def resolve_episode_source(self, titles: list[str] | str, *, episode: str = "",
+                               number: int = 0, index: int = 0,
+                               rule_name: str = "", repo: str = "") -> dict[str, Any]:
+        """从番组计划的条目直接播：按名字搜规则 → 选集 → 取播放地址。
+
+        界面只给番名（中文名、原名、罗马字）和要播的那一集，剩下都在这里
+        做。搜不到、选集对不上、找不到地址分别给不同的 error_key，
+        界面才能告诉用户是哪一步断的。
+        """
+        from src.core.bangumi_rules import RuleError
+        from src.core.bangumi_source import FetchError, chapters, search
+
+        terms: list[str] = []
+        source_titles = [titles] if isinstance(titles, str) else list(titles or [])
+        for item in source_titles:
+            term = str(item or "").strip()
+            if term and term not in terms:
+                terms.append(term)
+        if not terms:
+            return {"success": False, "error_key": "bangumi.rule_keyword_empty"}
+
+        try:
+            rule = self._load_rule(rule_name=rule_name, repo=repo)
+        except RuleError as exc:
+            return {"success": False, "error_key": "bangumi.rule_unusable",
+                    "detail": str(exc)}
+
+        fetcher = self._source_fetcher()
+        hits: list[Any] = []
+        keyword = terms[0]
+        try:
+            for term in terms:
+                hits = search(rule, term, fetcher)
+                if hits:
+                    keyword = term
+                    break
+        except FetchError as exc:
+            return {"success": False, "error_key": "error.network", "detail": str(exc)}
+        except Exception as exc:  # noqa: BLE001
+            return {"success": False, "error_key": "error.network", "detail": str(exc)}
+        if not hits:
+            return {"success": False, "error_key": "bangumi.source_no_hits"}
+
+        hit = _pick_rule_hit(hits, terms)
+        try:
+            items = chapters(rule, hit.url, fetcher)
+        except FetchError as exc:
+            return {"success": False, "error_key": "error.network", "detail": str(exc)}
+        except Exception as exc:  # noqa: BLE001
+            return {"success": False, "error_key": "error.network", "detail": str(exc)}
+        if not items:
+            return {"success": False, "error_key": "bangumi.source_no_chapters"}
+
+        chosen = _pick_rule_chapter(items, episode=episode, number=number, index=index)
+        if chosen is None:
+            return {"success": False, "error_key": "bangumi.source_no_episode"}
+
+        result = self.rule_streams(chosen.url, rule_name=rule.name, repo=repo)
+        if result.get("success"):
+            result["keyword"] = keyword
+            result["hit"] = hit.to_dict()
+            result["chapter"] = chosen.to_dict()
+            result["episode"] = str(episode or "")
+        return result
 
     def _bgm_proxy_url(self, url: str, referer: str = "") -> str:
         from urllib.parse import quote

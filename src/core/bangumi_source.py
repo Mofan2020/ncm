@@ -110,6 +110,10 @@ class Fetcher:
         user_agent: str = "",
         ech_enabled: bool = False,
         ech_curl: str = "",
+        doh_enabled: bool = False,
+        doh_url: str = "",
+        sni_spoof_enabled: bool = False,
+        sni_spoof: str = "",
     ) -> None:
         self.skip_ssl_verify = bool(skip_ssl_verify)
         self.auto_mirror = bool(auto_mirror)
@@ -119,6 +123,10 @@ class Fetcher:
         self.user_agent = user_agent or DEFAULT_UA
         self.ech_enabled = bool(ech_enabled)
         self.ech_curl = str(ech_curl or "")
+        self.doh_enabled = bool(doh_enabled)
+        self.doh_url = str(doh_url or "").strip()
+        self.sni_spoof_enabled = bool(sni_spoof_enabled)
+        self.sni_spoof = str(sni_spoof or "").strip()
         self._sleep = sleep
         self._last = 0.0
         self._session = session
@@ -179,10 +187,12 @@ class Fetcher:
         candidates = mirrored_urls(url, self.mirrors, auto_mirror=self.auto_mirror) \
             if use_mirror else [url]
 
+        secure = bool(self.ech_enabled or self.doh_enabled
+                      or (self.sni_spoof_enabled and self.sni_spoof))
         problems: list[str] = []
         for candidate in candidates:
             self._pace()
-            if self.ech_enabled:
+            if secure:
                 response = self._ech_get(candidate, headers)
                 if response.status_code and response.status_code < 400:
                     return response.text
@@ -214,7 +224,7 @@ class Fetcher:
         raise FetchError("；".join(problems) or "取不到页面")
 
     def _ech_get(self, url: str, headers: dict[str, str]) -> Any:
-        """走 ECH 那条路拿一页。"""
+        """走高级传输（ECH / DoH / SNI 欺骗）拿一页。"""
         from src.core import ech
 
         return ech.http_get(
@@ -222,8 +232,11 @@ class Fetcher:
             headers=headers,
             timeout=self.timeout,
             verify=not self.skip_ssl_verify,
-            ech_enabled=True,
+            ech_enabled=self.ech_enabled,
             ech_curl=self.ech_curl,
+            doh_enabled=self.doh_enabled,
+            doh_url=self.doh_url,
+            sni_spoof=self.sni_spoof if self.sni_spoof_enabled else "",
             fallback=self._session_get,
         )
 

@@ -157,6 +157,39 @@ const bgmSourceEnhance = {
             check.addEventListener('click', () => this.renderEchStatus(true));
         }
 
+        const dohToggle = document.getElementById('bgm-source-doh');
+        if (dohToggle) {
+            dohToggle.addEventListener('change', async () => {
+                await saveBangumiSourceSettings({ doh_enabled: !!dohToggle.checked });
+                this.renderEchStatus();
+            });
+        }
+        const dohUrl = document.getElementById('bgm-source-doh-url');
+        if (dohUrl) {
+            dohUrl.addEventListener('change', async () => {
+                await saveBangumiSourceSettings({
+                    doh_url: String(dohUrl.value || '').trim()
+                });
+                this.renderEchStatus();
+            });
+        }
+        const sniToggle = document.getElementById('bgm-source-sni');
+        if (sniToggle) {
+            sniToggle.addEventListener('change', async () => {
+                await saveBangumiSourceSettings({ sni_spoof_enabled: !!sniToggle.checked });
+                this.renderEchStatus();
+            });
+        }
+        const sniHost = document.getElementById('bgm-source-sni-host');
+        if (sniHost) {
+            sniHost.addEventListener('change', async () => {
+                await saveBangumiSourceSettings({
+                    sni_spoof: String(sniHost.value || '').trim()
+                });
+                this.renderEchStatus();
+            });
+        }
+
         const selectAll = document.getElementById('bgm-source-select-all');
         if (selectAll) {
             selectAll.addEventListener('change', () => {
@@ -188,6 +221,7 @@ const bgmSourceEnhance = {
 
     /** 设置回显。 */
     renderSettings(settings) {
+        this.init();
         const cfg = settings || {};
         const toggle = document.getElementById('bgm-source-ech');
         if (toggle) toggle.checked = !!cfg.ech_enabled;
@@ -195,10 +229,22 @@ const bgmSourceEnhance = {
         if (path && document.activeElement !== path) {
             path.value = cfg.ech_curl || '';
         }
+        const dohToggle = document.getElementById('bgm-source-doh');
+        if (dohToggle) dohToggle.checked = !!cfg.doh_enabled;
+        const dohUrl = document.getElementById('bgm-source-doh-url');
+        if (dohUrl && document.activeElement !== dohUrl) {
+            dohUrl.value = cfg.doh_url || '';
+        }
+        const sniToggle = document.getElementById('bgm-source-sni');
+        if (sniToggle) sniToggle.checked = !!cfg.sni_spoof_enabled;
+        const sniHost = document.getElementById('bgm-source-sni-host');
+        if (sniHost && document.activeElement !== sniHost) {
+            sniHost.value = cfg.sni_spoof || '';
+        }
         this.renderEchStatus();
     },
 
-    /** ECH 现在能不能用。 */
+    /** 网络绕行（ECH / DoH / SNI 欺骗）现在能不能用。 */
     async renderEchStatus(force) {
         const box = document.getElementById('bgm-source-ech-status');
         if (!box) return;
@@ -210,14 +256,14 @@ const bgmSourceEnhance = {
                 return;
             }
             if (!result.enabled) {
-                box.textContent = t('bangumi.source_ech_off');
+                box.textContent = t('bangumi.source_net_off');
                 return;
             }
             if (result.available) {
-                box.textContent = t('bangumi.source_ech_on', { detail: result.detail || '' });
+                box.textContent = t('bangumi.source_net_on', { detail: result.detail || '' });
                 return;
             }
-            box.textContent = t('bangumi.source_ech_unavailable', { detail: result.detail || '' });
+            box.textContent = t('bangumi.source_net_unavailable', { detail: result.detail || '' });
         } catch (err) {
             box.textContent = t('error.network');
         }

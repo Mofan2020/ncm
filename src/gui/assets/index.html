@@ -577,6 +577,14 @@
                             <input type="checkbox" id="bgm-source-ech">
                             <span data-i18n="bangumi.source_ech"></span>
                         </label>
+                        <label class="bgm-toggle">
+                            <input type="checkbox" id="bgm-source-doh">
+                            <span data-i18n="bangumi.source_doh"></span>
+                        </label>
+                        <label class="bgm-toggle">
+                            <input type="checkbox" id="bgm-source-sni">
+                            <span data-i18n="bangumi.source_sni"></span>
+                        </label>
                     </div>
 
                     <div class="inline-form">
@@ -595,7 +603,20 @@
                         <button class="btn btn-secondary" id="btn-bgm-source-ech-check" type="button"
                                 data-i18n="bangumi.source_ech_check"></button>
                     </div>
+                    <div class="inline-form">
+                        <div class="search-wrapper">
+                            <input type="text" id="bgm-source-doh-url" autocomplete="off" spellcheck="false"
+                                   data-i18n-placeholder="bangumi.source_doh_url_placeholder">
+                        </div>
+                    </div>
+                    <div class="inline-form">
+                        <div class="search-wrapper">
+                            <input type="text" id="bgm-source-sni-host" autocomplete="off" spellcheck="false"
+                                   data-i18n-placeholder="bangumi.source_sni_host_placeholder">
+                        </div>
+                    </div>
                     <div class="page-hint" id="bgm-source-ech-status"></div>
+                    <div class="page-hint" data-i18n="bangumi.source_sni_hint"></div>
                     <div class="page-hint" id="bgm-source-status"></div>
                     <div class="bgm-rule-list" id="bgm-source-rules"></div>
 
@@ -670,6 +691,7 @@
                 <h2 class="section-title" data-i18n="bangumi.detail_episodes"></h2>
                 <div class="bangumi-episode-list" id="bangumi-episodes"></div>
                 <div id="bangumi-episodes-state"></div>
+                <div class="page-hint" id="bangumi-play-state"></div>
                 <h2 class="section-title" data-i18n="bangumi.resource_links"></h2>
                 <div class="bangumi-player" id="bangumi-player" hidden>
                     <video id="bangumi-player-video" controls preload="none"></video>

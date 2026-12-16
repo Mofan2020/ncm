@@ -27,6 +27,8 @@ import logging
 import mimetypes
 import os
 import secrets
+import subprocess
+import tempfile
 import threading
 import time
 from collections.abc import Callable, Iterable
@@ -666,6 +668,9 @@ class _Handler(BaseHTTPRequestHandler):
         if range_header:
             headers["Range"] = range_header
 
+        if self._bgm_media_via_curl(url, headers, send_body):
+            return
+
         try:
             response = self.media.session.get(
                 url, headers=headers, stream=True, timeout=BILI_TIMEOUT,
@@ -705,6 +710,184 @@ class _Handler(BaseHTTPRequestHandler):
                 self.wfile.write(chunk)
         finally:
             response.close()
+
+    def _wait_curl_headers(self, proc: subprocess.Popen, header_path: str,
+                           send_body: bool) -> tuple[int, dict[str, str]]:
+        """等 curl 把响应头写完，返回 ``(状态码, 头)``。"""
+        deadline = time.monotonic() + 30.0
+        while True:
+            try:
+                raw = Path(header_path).read_text(encoding="iso-8859-1", errors="replace")
+            except OSError:
+                raw = ""
+            status = 0
+            headers: dict[str, str] = {}
+            complete = False
+            for line in raw.replace("\r\n", "\n").split("\n"):
+                if line.startswith("HTTP/"):
+                    parts = line.split()
+                    if len(parts) >= 2 and parts[1].isdigit():
+                        status = int(parts[1])
+                        headers = {}
+                        complete = False
+                    continue
+                if not line.strip():
+                    if status:
+                        complete = True
+                    continue
+                if ":" in line:
+                    key, _, value = line.partition(":")
+                    headers[key.strip().lower()] = value.strip()
+            if status and (complete or not send_body or proc.poll() is not None):
+                return status, headers
+            if time.monotonic() > deadline or proc.poll() is not None:
+                return status, headers
+            time.sleep(0.02)
+
+    def _bgm_media_via_curl(self, url: str, headers: dict[str, str],
+                            send_body: bool) -> bool:
+        """DoH / SNI 欺骗开着时，用 curl 转发媒体流。
+
+        返回 True 表示已经处理完（写了响应或错误响应）；False 表示没开
+        这些选项或本机没有合适的 curl，调用方照旧走 requests。
+        """
+        net = self.media.bgm_network
+        ech_on = bool(net.get("ech_enabled"))
+        doh_on = bool(net.get("doh_enabled"))
+        sni = str(net.get("sni_spoof") or "").strip()
+        if not (ech_on or doh_on or sni):
+            return False
+
+        from src.core import ech
+
+        required: list[str] = []
+        if ech_on:
+            required.append("--ech")
+        if doh_on:
+            required.append("--doh-url")
+        if sni:
+            required.append("--connect-to")
+        curl_path, detail = ech.find_curl(
+            str(net.get("ech_curl") or ""), tuple(required))
+        if not curl_path:
+            log.info("bangumi stream falls back to requests: %s", detail)
+            return False
+
+        doh_url = ""
+        if doh_on:
+            doh_url = str(net.get("doh_url") or "").strip() or ech.DEFAULT_DOH_URL
+        request_url, request_headers, connect_to, verify = ech.prepare_curl_request(
+            url, headers, verify=self.media.bgm_verify, sni_spoof=sni)
+
+        header_file = tempfile.NamedTemporaryFile(prefix="skycm-stream-", delete=False)
+        header_path = header_file.name
+        header_file.close()
+        command = [curl_path]
+        if ech_on:
+            command.append("--ech")
+        if doh_url:
+            command.extend(["--doh-url", doh_url])
+            if not verify:
+                command.append("--doh-insecure")
+        if connect_to:
+            command.extend(["--connect-to", connect_to])
+        command.extend([
+            "--silent", "--show-error", "--location",
+            "--connect-timeout", "20",
+            "--dump-header", header_path,
+            "--output", "-",
+        ])
+        for key, value in request_headers.items():
+            command.extend(["--header", f"{key}: {value}"])
+        if not verify:
+            command.append("--insecure")
+        if not send_body:
+            command.append("--head")
+        command.append(request_url)
+
+        try:
+            proc = subprocess.Popen(  # noqa: S603 - 参数是拼出来的，没有 shell
+                command,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                bufsize=0,
+            )
+        except OSError as exc:
+            try:
+                os.unlink(header_path)
+            except OSError:
+                pass
+            log.info("bangumi curl unavailable (%s): %s", _host_of(url), exc)
+            return False
+
+        handled = True
+        try:
+            status, response_headers = self._wait_curl_headers(proc, header_path, send_body)
+            if status not in (200, 206):
+                stderr = b""
+                try:
+                    if proc.poll() is None:
+                        proc.terminate()
+                    _, stderr = proc.communicate(timeout=2)
+                except (OSError, subprocess.SubprocessError):
+                    pass
+                log.info("bangumi curl upstream failed (%s): status=%s error=%s",
+                         _host_of(url), status, stderr[:200])
+                self._error(502, "upstream error")
+                return handled
+            content_type = (response_headers.get("content-type")
+                            or "application/octet-stream").split(";")[0].strip()
+            extra = {
+                "Accept-Ranges": response_headers.get("accept-ranges", "bytes"),
+                "Cache-Control": "no-store",
+            }
+            if response_headers.get("content-range"):
+                extra["Content-Range"] = response_headers["content-range"]
+            total = response_headers.get("content-length")
+            self.send_response(status)
+            self.send_header("Content-Type", content_type)
+            for name, value in extra.items():
+                self.send_header(name, value)
+            if total:
+                self.send_header("Content-Length", total)
+            else:
+                self.send_header("Connection", "close")
+                self.close_connection = True
+            self.send_header("Access-Control-Allow-Origin", "*")
+            self.end_headers()
+            if not send_body:
+                return handled
+            if proc.stdout is not None:
+                while True:
+                    chunk = proc.stdout.read(CHUNK)
+                    if not chunk:
+                        break
+                    self.wfile.write(chunk)
+            return handled
+        except (BrokenPipeError, ConnectionResetError):
+            self.close_connection = True
+            return True
+        finally:
+            try:
+                if proc.poll() is None:
+                    proc.terminate()
+                    try:
+                        proc.wait(timeout=2)
+                    except subprocess.TimeoutExpired:
+                        proc.kill()
+            except OSError:
+                pass
+            for stream in (proc.stdout, proc.stderr):
+                try:
+                    if stream is not None:
+                        stream.close()
+                except OSError:
+                    pass
+            try:
+                os.unlink(header_path)
+            except OSError:
+                pass
 
     def _pixiv(self, url: str, send_body: bool) -> None:
         """Serve a pixiv picture.
@@ -1250,6 +1433,14 @@ class MediaServer:
         #: 番剧资源站点用不用证书校验。默认校验——跳过校验是降低安全性，
         #: 只有用户在设置里明确开了才关。
         self._bgm_verify: bool = True
+        #: 番剧资源流要不要走 curl 的 ECH / DoH / SNI 欺骗。都关时走 requests。
+        self._bgm_network: dict[str, Any] = {
+            "ech_enabled": False,
+            "ech_curl": "",
+            "doh_enabled": False,
+            "doh_url": "",
+            "sni_spoof": "",
+        }
         #: stream key -> the host that last answered for it (failover memory).
         self._bili_hosts: dict[str, str] = {}
         self._bili_hosts_lock = threading.Lock()
@@ -1471,6 +1662,22 @@ class MediaServer:
     @property
     def bgm_verify(self) -> bool:
         return self._bgm_verify
+
+    def set_bangumi_network(self, *, ech_enabled: bool = False, ech_curl: str = "",
+                            doh_enabled: bool = False, doh_url: str = "",
+                            sni_spoof: str = "") -> None:
+        """番剧资源流用不用 DoH / SNI 欺骗（ECH 也一并保留）。"""
+        self._bgm_network = {
+            "ech_enabled": bool(ech_enabled),
+            "ech_curl": str(ech_curl or ""),
+            "doh_enabled": bool(doh_enabled),
+            "doh_url": str(doh_url or ""),
+            "sni_spoof": str(sni_spoof or ""),
+        }
+
+    @property
+    def bgm_network(self) -> dict[str, Any]:
+        return dict(self._bgm_network)
 
     def set_bili_cookie(self, cookie: str) -> None:
         """Remember the Bilibili cookie used for CDN requests."""
