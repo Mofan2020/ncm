@@ -38,7 +38,7 @@
 | 用户 | `/ajax/user/{uid}?full=1` | **没有作品数**，两个字段都是 null |
 | 用户全部作品 id | `/ajax/user/{uid}/profile/all` | 只有 id，键是 id 值也是 id |
 | 按 id 取作品 | `/ajax/user/{uid}/illusts?ids[]=…&work_category=illustManga` | 按 id 作键回答，**顺序不可信** |
-| 收藏 | `/ajax/user/{uid}/illusts/bookmarks` | `tag` / `offset` / `limit` / `rest=show|hide|''` |
+| 收藏 | `/ajax/user/{uid}/illusts/bookmarks` | `tag` / `offset` / `limit` / `rest=all\|show\|hide`；**空 `rest=` 会回 400**（2026-12-17 实测），`all` 是公开+私密（仅本人） |
 | 关注列表 | `/ajax/user/{uid}/following` | `total` + `users` |
 | 关注动态 | `/ajax/follow_latest/illust` | 要登录 |
 | 排行 | `/ranking.php?format=json&mode=daily&content=illust&p=1` | 下划线字段 |
@@ -56,6 +56,12 @@
 
 **取消收藏要的是 `bookmarkData.id`，不是作品 id**——两个号不一样，传错对端
 回 400 且不解释。点赞不可撤销，所以界面上先问一句。
+
+**收藏列表的 `rest` 不能留空。** 以前文档写 `rest=""` 表示公开+私密，现在
+pixiv 对空值直接回 400「不正确的请求」；合并列表要用 `rest=all`（实测本人账号
+公开 27 条 + 私密 8 条 = `all` 的 35 条）。这条路线没有会话或会话失效也会回
+400（不是 401），收到 400 且手里有 cookie 时按登录失效处理，界面说「登录已
+失效，请重新登录」。
 
 ## 图片
 

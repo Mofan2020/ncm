@@ -895,25 +895,56 @@ class PixivClient:
                   limit: int = 48, rest: str = "show") -> dict[str, Any]:
         """Bookmarks of an account -- yours when ``uid`` is empty.
 
-        ``rest`` is ``show`` (public), ``hide`` (private) or ``""`` for both;
-        only the owner may ask for the private ones, which is why the account
-        id has to come from :meth:`refresh_self`.
+        ``rest`` is ``all`` (public + private), ``show`` (public), ``hide``
+        (private).  An empty value is treated as ``all`` for compatibility:
+        pixiv now answers a bare 400 to ``rest=`` (verified 2026-12-17) and
+        only accepts ``all`` for the owner's combined list.
         """
         target = str(uid or self._self.get("id") or "").strip()
+        if not target and self.signed_in:
+            # 刚启动时 client 还不知道自己的 id（会话文件里的账号缓存在
+            # PixivSession 上，不在 client 里）；问一次，别把登录的人当成没登。
+            self.refresh_self()
+            target = str(self._self.get("id") or "").strip()
         if not target:
-            self.last_error = "先登录才能看收藏。"
-            return {"works": [], "total": 0, "has_more": False}
+            if self.signed_in and self.last_error:
+                error = self.last_error
+            elif self.signed_in:
+                self.drop_expired_cookie()
+                error = "登录已失效，请重新登录。"
+            else:
+                error = "先登录才能看收藏。"
+            self.last_error = error
+            return {"works": [], "total": 0, "has_more": False, "error": error}
+
+        rest_value = str(rest or "").strip().lower()
+        if rest_value in ("", "all"):
+            rest_value = "all"
+        # 公开 + 私密只对本人有效；看别人的收藏只能读公开列表。
+        own = not uid or str(uid) == str(self._self.get("id") or "")
+        if rest_value == "all" and not own:
+            rest_value = "show"
+
+        had_session = bool(self._cookie and not self.session_expired)
         params = {
             "tag": str(tag or ""),
             "offset": max(0, int(offset)),
             "limit": max(1, min(100, int(limit))),
-            "rest": rest,
+            "rest": rest_value,
             "lang": "zh",
         }
         body = self._ajax(f"/ajax/user/{target}/illusts/bookmarks", params)
         if not isinstance(body, dict):
-            return {"works": [], "total": 0, "has_more": False,
-                    "error": self.last_error}
+            error = self.last_error or "收藏读取失败。"
+            # 这条路线没有会话时回 400（不是 401），带着失效的 cookie
+            # 也会回 400；把它当成登录失效，别让用户对着一句「服务器回了
+            # 400」发呆。
+            if had_session and ("400" in error or self.session_expired):
+                if not self.session_expired:
+                    self.drop_expired_cookie()
+                error = "登录已失效，请重新登录。"
+            self.last_error = error
+            return {"works": [], "total": 0, "has_more": False, "error": error}
         works = [normalize_work(item) for item in (body.get("works") or [])]
         works = [work for work in works if work.get("id")]
         total = _as_int(body.get("total"), 0)

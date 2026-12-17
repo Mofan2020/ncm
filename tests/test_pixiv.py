@@ -367,6 +367,73 @@ def test_bookmarks_without_a_login_say_so_and_stay_off_the_wire():
     assert session.calls == [], "没登录就没必要发这个请求"
 
 
+def test_bookmarks_ask_for_all_instead_of_an_empty_rest():
+    """pixiv 现在对 ``rest=`` 回 400，公开 + 私密一起要必须是 ``rest=all``。"""
+    client, session = _signed_in({
+        "/ajax/user/42/illusts/bookmarks": _json({"error": False, "body": {
+            "works": [{"id": "101", "title": "旧", "illustType": 0,
+                       "url": "u1", "userId": "7"}],
+            "total": 35,
+        }}),
+    })
+    client.refresh_self()
+
+    result = client.bookmarks(rest="")
+
+    assert result["total"] == 35
+    assert [work["id"] for work in result["works"]] == ["101"]
+    params = [call for call in session.calls
+              if "/bookmarks" in call["url"]][-1]["params"]
+    assert params["rest"] == "all"
+
+
+def test_bookmarks_keep_show_and_hide_as_they_are():
+    client, session = _signed_in({
+        "/ajax/user/42/illusts/bookmarks": _json({"error": False, "body": {
+            "works": [], "total": 0}}),
+    })
+    client.refresh_self()
+
+    client.bookmarks(rest="show")
+    client.bookmarks(rest="hide")
+
+    rests = [call["params"]["rest"] for call in session.calls
+             if "/bookmarks" in call["url"]]
+    assert rests == ["show", "hide"]
+
+
+def test_bookmarks_learn_their_own_id_before_asking():
+    """刚启动时 client 还没问过首页；先登录的人不该被说成没登录。"""
+    client, session = _signed_in({
+        "/ajax/user/42/illusts/bookmarks": _json({"error": False, "body": {
+            "works": [], "total": 1}}),
+    })
+
+    result = client.bookmarks()
+
+    assert result["total"] == 1
+    assert any(call["url"] == "https://www.pixiv.net/" for call in session.calls)
+    assert any("/ajax/user/42/illusts/bookmarks" in call["url"] for call in session.calls)
+
+
+def test_bookmarks_turn_a_400_with_a_cookie_into_login_expired():
+    """这条路线没有/失效会话时回 400，不是 401；要给用户一句能行动的话。"""
+    client, _ = _signed_in({
+        "/ajax/user/42/illusts/bookmarks": _json(
+            {"error": True, "message": "不正确的请求。", "body": []}, 400),
+    })
+    client.refresh_self()
+
+    result = client.bookmarks()
+
+    assert result["works"] == []
+    assert "重新登录" in result["error"]
+    assert "400" not in result["error"]
+    assert client.session_expired is True
+    assert "Cookie" not in client.session.headers
+    assert client.cookie_string(), "存着的 cookie 留着给账号页说明已失效"
+
+
 def test_the_profile_reads_a_region_that_is_only_a_string():
     client, _ = _client({"/ajax/user/121048946": _json({"error": False, "body": {
         "userId": "121048946", "name": "DRAGONⅢ", "webpage": "https://lit.link/x",

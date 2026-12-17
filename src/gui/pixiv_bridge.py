@@ -672,7 +672,7 @@ class PixivBridge:
 
     def bookmarks(self, tag: str = "", offset: int = 0, rest: str = "",
                   uid: str = "") -> dict[str, Any]:
-        """收藏。``rest`` 空字符串表示公开和私密一起要——那是本人的收藏页。"""
+        """收藏。``rest`` 空字符串或 ``all`` 都表示公开和私密一起要——那是本人的收藏页。"""
         body = self.client.bookmarks(uid=uid, tag=tag, offset=offset,
                                     limit=self._settings().page_size, rest=rest)
         return {

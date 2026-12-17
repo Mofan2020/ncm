@@ -4265,3 +4265,21 @@ DoH、SNI 欺骗两个开关和两个输入框的 `change` 监听；状态区改
 （旧测试在 find_spec 里直接抛 ImportError，把探测当成导入了）。测试改为拦截
 `builtins.__import__`，用 8.3 的 wheel 在本地验证通过；v3.39.0 的 tag 与 release
 保留不动，修复随 v3.39.1 发布。
+
+## 2026-12-17 · Pixiv 收藏列表 400（v3.39.2）
+
+现象：打开 Pixiv 收藏页显示「服务器回了 400。」。先用本机保存的会话做只读探针
+确认根因：`refresh_self()` 正常，`bookmarks(rest="show")` 返回 27 条、`rest="hide"`
+8 条，只有默认的 `rest=""` 回 HTTP 400 `不正确的请求`；试出 `rest=all` 返回 35 条
+（公开 27 + 私密 8），这才是现在「公开 + 私密」的取值。
+
+改动：
+- `PixivClient.bookmarks()` 把空 `rest` 映射成 `all`；看别人的收藏时把 `all` 降级为
+  `show`。client 尚未知道自己 id 时先 `refresh_self()`，不再把已登录的人说成没登录。
+- 这条路线没有会话/会话失效都回 400 而不是 401；带 cookie 收到 400 时摘掉请求头
+  里的 Cookie（存着的 cookie 留着）、返回「登录已失效，请重新登录。」。
+- 前端收藏筛选里「公开 + 私密」的 option value 从空串改成 `all`。
+
+验证：本地保存会话只读调用 `bookmarks(rest="")` 得到 35 条、无 error；`show` 27 条、
+`hide` 8 条。`tests/test_pixiv.py` 新增 4 条（空 rest 变 all、show/hide 原样、
+先取自己的 id、400 带 cookie 转登录失效）。
