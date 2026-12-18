@@ -56,8 +56,6 @@
                     data-i18n="bili.tab_messages"></button>
             <button class="top-tab" type="button" data-view="pixiv" data-sections="pixiv"
                     data-i18n="pixiv.title"></button>
-            <button class="top-tab" type="button" data-view="bangumi" data-sections="bangumi"
-                    data-i18n="bangumi.title"></button>
             <button class="top-tab" type="button" data-view="jjwxc" data-sections="jjwxc"
                     data-i18n="jjwxc.title"></button>
         </nav>
@@ -102,7 +100,9 @@
                         <span class="home-card-desc" data-i18n="home.entry_bili_desc"></span>
                         <span class="home-card-count" id="home-count-bili"></span>
                     </button>
-                    <button class="home-card" type="button" data-entry="bangumi" id="home-entry-bangumi">
+                    <!-- Bangumi 入口暂时下线：卡片收起来但留在 DOM 里，
+                         app.js 还要按 id 找它的计数位置。 -->
+                    <button class="home-card" type="button" data-entry="bangumi" id="home-entry-bangumi" hidden>
                         <span class="home-card-icon" data-entry="bangumi" data-icon="list" aria-hidden="true"></span>
                         <span class="home-card-title" data-i18n="bangumi.title"></span>
                         <span class="home-card-desc" data-i18n="home.entry_bangumi_desc"></span>
@@ -289,9 +289,6 @@
                         <button class="top-tab is-compact" type="button" role="tab"
                                 aria-selected="false" data-value="bilibili"
                                 data-i18n="search.source_bili"></button>
-                        <button class="top-tab is-compact" type="button" role="tab"
-                                aria-selected="false" data-value="bangumi"
-                                data-i18n="search.source_bangumi"></button>
                         <button class="top-tab is-compact" type="button" role="tab"
                                 aria-selected="false" data-value="pixiv"
                                 data-i18n="search.source_pixiv"></button>
@@ -497,6 +494,8 @@
         </section>
 
         <!-- ======================== Bangumi 视图 ======================== -->
+        <!-- 番组计划入口暂时下线：顶部标签、首页卡片、聚合搜索来源里都已摘掉，
+             页面代码留在这里，重新启用时把三处入口加回来并恢复 COMBINED_SOURCES。 -->
         <section class="view" id="view-bangumi">
             <div class="bili-page">
                 <div class="page-head">
@@ -1732,7 +1731,8 @@
                 <button class="tab" type="button" data-tab="playback" data-i18n="settings.playback"></button>
                 <button class="tab" type="button" data-tab="download" data-i18n="settings.download"></button>
                 <button class="tab" type="button" data-tab="bili" data-i18n="bili.settings_bili"></button>
-                <button class="tab" type="button" data-tab="bangumi" data-i18n="bangumi.title"></button>
+                <!-- Bangumi 入口暂时下线：设置页签也收起，配置字段保留。 -->
+                <button class="tab" type="button" data-tab="bangumi" data-i18n="bangumi.title" hidden></button>
                 <button class="tab" type="button" data-tab="pixiv" data-i18n="pixiv.title"></button>
                 <button class="tab" type="button" data-tab="jjwxc" data-i18n="jjwxc.title"></button>
                 <button class="tab" type="button" data-tab="account" data-i18n="backup.tab"></button>
@@ -2199,7 +2199,7 @@
                 <p class="muted" data-i18n="bili.settings_tags_hint"></p>
             </div>
 
-            <div class="tab-panel" data-panel="bangumi">
+            <div class="tab-panel" data-panel="bangumi" hidden>
                 <div class="group">
                     <h3 class="group-title" data-i18n="bangumi.mirrors"></h3>
                     <p class="muted" data-i18n="bangumi.mirrors_hint"></p>

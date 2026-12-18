@@ -4283,3 +4283,28 @@ DoH、SNI 欺骗两个开关和两个输入框的 `change` 监听；状态区改
 验证：本地保存会话只读调用 `bookmarks(rest="")` 得到 35 条、无 error；`show` 27 条、
 `hide` 8 条。`tests/test_pixiv.py` 新增 4 条（空 rest 变 all、show/hide 原样、
 先取自己的 id、400 带 cookie 转登录失效）。
+
+## 2026-12-18 · 暂时下线番组计划入口（v3.39.3）
+
+Bangumi 的规则源在客户端里显示「规则不能用：{detail}」（`bangumi.rule_unusable`
+的占位符也没被替换），考虑到规则源实现复杂，先把整个番组计划入口收起，代码与数据
+保留，等规则能力可用后再恢复。
+
+改动（只动入口层）：
+- `index.html`：移除顶部 `data-view="bangumi"` 标签、聚合搜索 `#aggr-source` 的
+  `bangumi` 按钮；首页 `#home-entry-bangumi` 卡片保留在 DOM 里但加 `hidden`
+  （app.js 按 id 找它的计数位置，删掉会让前端资源守卫报缺元素）；设置页签
+  `data-tab="bangumi"` 和面板 `data-panel="bangumi"` 也加 `hidden`。
+  `#view-bangumi` 页面、`bangumi-source.js`、桥接与接口全部保留。
+- `app.js`：`COMBINED_SOURCES` 去掉 `bangumi`；`combined.bangumiDone` 默认改为
+  `true`，`renderCombinedSearch()` 里重置那一行也改成 `true`——否则
+  `combinedExhausted()` 会永远等它，「没有更多了」永远不显示。
+  Bangumi 的 loader / 行打开逻辑仍留在代码里。
+- README 去掉「番组计划」章节和聚合搜索里的「番剧」字样。
+- 测试：新增 `tests/test_bangumi_entry_disabled.py`（顶部标签与聚合搜索来源消失、
+  首页卡片和设置页签隐藏、页面代码保留、bangumiDone 默认已结束），
+  `tests/test_combined_sources.py` 的平台表与来源按钮改成四个。
+
+恢复步骤：把上面四处入口加回 `index.html`，`COMBINED_SOURCES` 加回 `'bangumi'`，
+`combined.bangumiDone` 的默认值与重置行改回 `false`，README 补回，去掉设置页签
+与面板的 `hidden`。

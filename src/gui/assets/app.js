@@ -8742,7 +8742,9 @@ const BILI_CHIP_KEYS = {
 
 /** The combined search: what is loaded, and what the filters say. */
 //: 聚合搜索能看的平台。「全部」是它们加起来。
-const COMBINED_SOURCES = ['netease', 'bilibili', 'bangumi', 'pixiv', 'jjwxc'];
+//: Bangumi（番组计划）入口暂时下线（规则源不可用），重新启用时把它加回列表、
+//: 顶部标签、首页卡片和 #aggr-source，并把下面 combined.bangumiDone 的默认值修回去。
+const COMBINED_SOURCES = ['netease', 'bilibili', 'pixiv', 'jjwxc'];
 
 const combined = {
     keyword: '',
@@ -8765,8 +8767,9 @@ const combined = {
     // Pixiv 只有第一页：它的搜索是「按相关度给你一屏」，翻页对聚合列表
     // 没意义，翻到底再往回捞图反而更难找。
     pixivDone: false,
-    // 番剧也是一页：搜索接口一次给的就是全部。
-    bangumiDone: false,
+    // 番剧也是一页：搜索接口一次给的就是全部。入口暂时下线，这一路固定算结束，
+    // 否则 combinedExhausted 会一直等它，「没有更多了」永远不显示。
+    bangumiDone: true,
     // 晋江也是一页：聚合列表里翻页由别的来源带着，一页够了。
     jjwxcDone: false,
     neteaseError: '',
@@ -10374,7 +10377,8 @@ async function renderCombinedSearch(keyword, filters) {
     combined.pgcDone = false;
     combined.pixivDone = false;
     combined.jjwxcDone = false;
-    combined.bangumiDone = false;
+    // Bangumi 入口暂时下线：它不在 COMBINED_SOURCES 里，也不会被请求，直接算结束。
+    combined.bangumiDone = true;
     combined.neteaseError = '';
     combined.biliError = '';
     combined.pgcError = '';

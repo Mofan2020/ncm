@@ -37,20 +37,23 @@ def _block(marker: str, until: str) -> str:
     return APP[start:end]
 
 
-def test_the_platform_list_names_every_source():
-    """Every platform the search can ask has to be in the list."""
+def test_the_platform_list_names_every_live_source():
+    """Every platform the search can ask has to be in the list.
+
+    Bangumi is temporarily out (its entry is disabled), so it is not here.
+    """
     match = re.search(r"const COMBINED_SOURCES = \[([^\]]*)\]", APP)
     assert match, "COMBINED_SOURCES is missing"
     sources = re.findall(r"'([a-z]+)'", match.group(1))
-    assert sources == ["netease", "bilibili", "bangumi", "pixiv", "jjwxc"], sources
+    assert sources == ["netease", "bilibili", "pixiv", "jjwxc"], sources
 
 
 def test_the_platform_buttons_are_there():
-    """The control offers every platform plus "all"."""
+    """The control offers every live platform plus "all"."""
     block = re.search(r'id="aggr-source"[^>]*>(.*?)</div>', HTML, re.S)
     assert block, "the platform control is missing"
     values = re.findall(r'data-value="([a-z]+)"', block.group(1))
-    assert values == ["all", "netease", "bilibili", "bangumi", "pixiv", "jjwxc"], values
+    assert values == ["all", "netease", "bilibili", "pixiv", "jjwxc"], values
 
 
 def test_no_platform_means_all_of_them():
@@ -84,15 +87,15 @@ def test_only_the_picked_platforms_are_asked():
     assert "loadCombinedBangumi(requestId)" in body
 
 
-def test_bangumi_is_part_of_the_aggregated_search():
-    """Bangumi has its own loader and its own row."""
+def test_the_bangumi_loader_is_kept_for_when_the_entry_returns():
+    """The Bangumi page's search/loader code stays in place while the entry is off."""
     assert "async function loadCombinedBangumi(" in APP
     assert "function bangumiSubjectRow(" in APP
     assert "state.api.search_bangumi" in APP
 
 
-def test_a_bangumi_row_opens_the_bangumi_page():
-    """Picking a Bangumi result goes to the Bangumi page."""
+def test_a_bangumi_row_would_open_the_bangumi_page():
+    """A dormant Bangumi result still knows how to open the Bangumi page."""
     body = _function("openCombinedRow")
     assert "row.source === 'bangumi'" in body
     assert "openBangumiSubject(" in body
