@@ -50,6 +50,7 @@ from src.gui.bilibili_bridge import BilibiliBridge
 from src.gui.jjwxc_bridge import JjwxcBridge
 from src.gui.pixiv_bridge import PixivBridge
 from src.gui.theme import effective_theme, normalize_theme, system_theme
+from src.gui.youtube_bridge import YouTubeBridge
 from src.i18n import get_i18n, t
 from src.version import (
     APP_DISPLAY_NAME,
@@ -189,6 +190,8 @@ class GuiBridge:
         # Pixiv：登录走一个真正的 pixiv 登录窗口（不抓密码），成人内容按
         # 设置过滤，缩略图走媒体服务器的 /pixiv 代理。
         self.pixiv = PixivBridge(media=self.media, on_event=self._call_js)
+        # YouTube：无账号、只读（搜索、评论）+ 本地收藏。不主动发请求。
+        self.youtube = YouTubeBridge(media=self.media)
         # 晋江：不登录，只看公开免费内容。收藏/历史/进度/下载记录全在本地。
         self.jjwxc = JjwxcBridge()
         # The remembered Bilibili cookie has to reach the media server too:
@@ -2456,19 +2459,36 @@ class GuiBridge:
     # -- bilibili source -------------------------------------------------------
     def search_bilibili_tracks(self, keyword: str, category: str = "all",
                                order: str = "default", page: int = 1,
-                               page_size: int = 30) -> dict[str, Any]:
+                               page_size: int = 30,
+                               live: bool = False) -> dict[str, Any]:
         """Search the Bilibili music source by keyword.
 
         ``category`` is a partition name (``music``) or a partition id
         (``28``); ``order`` is a friendly sort name (``play``, ``date``).
         The answer carries the items of the source and the tracks in the
         shape the player list expects.
+
+        ``live=True``（B站页面的搜索）把直播间也并进 ``tracks``；播放器里的
+        来源搜索不传，列表仍然只有视频。
         """
         result = self.bilibili.search(keyword, category=category, order=order,
                                       page=page, page_size=page_size)
         items = result.get("items") or []
         result["tracks"] = [self._bilibili_track_payload(item) for item in items]
+        if live:
+            live_result = self.bilibili.search_live(keyword, page=page,
+                                                    page_size=page_size)
+            live_items = live_result.get("items") or []
+            result["live_items"] = [
+                self._bilibili_track_payload(item) for item in live_items
+            ]
+            result["tracks"] = result["tracks"] + result["live_items"]
+            result["live_count"] = len(result["live_items"])
         return result
+
+    def get_bilibili_live_room(self, room_id: int | str = 0) -> dict[str, Any]:
+        """B站直播间信息与可播放的 HLS/FLV 地址（只读）。"""
+        return self.bilibili.live_room(room_id)
 
     def get_bilibili_partitions(self) -> dict[str, Any]:
         """The Bilibili partitions, with the id and the name of each one."""
@@ -3164,6 +3184,76 @@ class GuiBridge:
             return None
         chosen = result[0] if isinstance(result, list | tuple) else result
         return Path(str(chosen))
+
+    # ---------------------------------------------------------------- YouTube
+    # 无账号、只读：搜索、看视频、读评论；收藏只写本地 JSON。
+    def youtube_search(self, keyword: str = "", page: int = 1) -> dict[str, Any]:
+        return self.youtube.search(keyword, page=page)
+
+    def youtube_video(self, video_id: str = "") -> dict[str, Any]:
+        return self.youtube.video(video_id)
+
+    def youtube_comments(self, video_id: str = "",
+                         continuation: str = "") -> dict[str, Any]:
+        return self.youtube.comments(video_id, continuation=continuation)
+
+    def youtube_favorites(self) -> dict[str, Any]:
+        return self.youtube.favorites()
+
+    def youtube_set_favorite(self, video_id: str = "", favorite: bool = True,
+                             meta: dict[str, Any] | None = None) -> dict[str, Any]:
+        return self.youtube.set_favorite(video_id, favorite, meta=meta)
+
+    def youtube_export_favorites(self) -> dict[str, Any]:
+        """把本地 YouTube 收藏存成一个 JSON 文件（原生保存对话框）。"""
+        payload = self.youtube.export_json()
+        data = payload.get("data") or {}
+        if not self._window:
+            return {"success": False, "cancelled": True, "message": ""}
+        try:
+            result = self._window.create_file_dialog(
+                webview.SAVE_DIALOG,
+                directory=str(Path.home()),
+                save_filename=str(payload.get("filename")
+                                  or "SkycMedia-youtube-favorites.json"),
+                file_types=("JSON (*.json)",))
+        except Exception as exc:  # noqa: BLE001
+            self.logger.warning("youtube export dialog failed: %s", exc)
+            return {"success": False, "message": str(exc)}
+        if not result:
+            return {"success": False, "cancelled": True, "message": ""}
+        chosen = result[0] if isinstance(result, list | tuple) else result
+        path = Path(str(chosen))
+        try:
+            path.write_text(json.dumps(data, ensure_ascii=False, indent=2),
+                            encoding="utf-8")
+        except OSError as exc:
+            self.logger.warning("cannot write the youtube export: %s", exc)
+            return {"success": False, "message": str(exc)}
+        return {"success": True, "path": str(path),
+                "count": len(data.get("favorites") or [])}
+
+    def youtube_import_favorites(self) -> dict[str, Any]:
+        """合并一个导出的 YouTube 收藏 JSON（原生打开对话框）。"""
+        if not self._window:
+            return {"success": False, "cancelled": True, "message": ""}
+        try:
+            result = self._window.create_file_dialog(
+                webview.OPEN_DIALOG, allow_multiple=False,
+                file_types=("JSON (*.json)",))
+        except Exception as exc:  # noqa: BLE001
+            self.logger.warning("youtube import dialog failed: %s", exc)
+            return {"success": False, "message": str(exc)}
+        if not result:
+            return {"success": False, "cancelled": True, "message": ""}
+        chosen = result[0] if isinstance(result, list | tuple) else result
+        try:
+            raw = Path(str(chosen)).read_text(encoding="utf-8")
+            payload = json.loads(raw)
+        except (OSError, ValueError) as exc:
+            return {"success": False, "message": f"读取文件失败：{exc}",
+                    "added": 0}
+        return self.youtube.import_json(payload)
 
     # ------------------------------------------------------------------ 晋江
     #

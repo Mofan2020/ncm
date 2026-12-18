@@ -51,6 +51,28 @@ def track_payload(item: dict[str, Any]) -> dict[str, Any]:
     the frontend can render all three with one code path.
     """
     item = item or {}
+    if str(item.get("kind") or "") == "live" or item.get("room_id"):
+        room_id = _as_int(item.get("room_id"), 0)
+        room_key = f"live:{room_id}"
+        return {
+            "id": room_key,
+            "key": track_key("bilibili", room_key),
+            "source": "bilibili",
+            "name": str(item.get("title") or item.get("name") or ""),
+            "artists": str(item.get("author") or item.get("artists") or ""),
+            "author_mid": "",
+            "album": "",
+            "cover_url": str(item.get("cover") or item.get("cover_url") or ""),
+            "duration": 0,
+            "play_count": _as_int(item.get("play_count"), 0),
+            "url": str(item.get("url")
+                       or f"https://live.bilibili.com/{room_id}"),
+            "bvid": "",
+            "aid": 0,
+            "cid": 0,
+            "room_id": room_id,
+            "kind": "live",
+        }
     bvid = str(item.get("bvid") or item.get("id") or "")
     return {
         "id": bvid,
@@ -70,6 +92,7 @@ def track_payload(item: dict[str, Any]) -> dict[str, Any]:
         "cid": _as_int(item.get("cid"), 0),
         "kind": "video",
     }
+
 
 #: Sort orders the search endpoint understands, keyed by the friendly name
 #: the desktop uses.  A value that is not listed here is passed through, so
@@ -233,6 +256,62 @@ class BilibiliBridge:
             "items": items,
             "count": len(items),
         }
+
+    def search_live(self, keyword: str, page: int = 1,
+                    page_size: int = 30) -> dict[str, Any]:
+        """Search Bilibili live rooms (read-only)."""
+        word = str(keyword or "").strip()
+        if not word:
+            return {"success": False, "error_key": "player.search_empty",
+                    "items": [], "count": 0}
+        page_number = max(1, _as_int(page, 1))
+        size = max(1, min(_as_int(page_size, 30), 50))
+        cache_key = f"{word}|{page_number}|{size}"
+        try:
+            items, _cached = self._cache.remember(
+                "live_search", cache_key,
+                lambda: self._client.search_live(word, page=page_number,
+                                                  page_size=size),
+            )
+        except Exception as exc:  # noqa: BLE001
+            log.warning("bilibili live search failed: %s", exc)
+            items = []
+        return {"success": True, "keyword": word, "page": page_number,
+                "page_size": size, "items": items, "count": len(items)}
+
+    def live_room(self, room_id: int | str) -> dict[str, Any]:
+        """Live room metadata plus proxied HLS/FLV stream URLs."""
+        try:
+            result = self._client.live_room(room_id)
+        except Exception as exc:  # noqa: BLE001
+            log.warning("bilibili live room failed: %s", exc)
+            return {"success": False, "error": "读取直播间失败",
+                    "message": str(exc)}
+        if not result.get("success"):
+            return {"success": False,
+                    "error": str(result.get("error") or "读取直播间失败"),
+                    "message": str(result.get("error") or ""),
+                    "room": result.get("room") or {}}
+        streams: list[dict[str, Any]] = []
+        for raw in result.get("streams") or []:
+            if not isinstance(raw, dict):
+                continue
+            origin = str(raw.get("url") or "")
+            if not origin:
+                continue
+            proxied = (self._media.url_for_live(origin)
+                       if self._media is not None else origin)
+            if not proxied:
+                continue
+            entry = dict(raw)
+            entry["url"] = proxied
+            entry["origin_url"] = origin
+            streams.append(entry)
+        if not streams:
+            return {"success": False, "error": "没有找到可播放的直播流",
+                    "room": result.get("room") or {}}
+        return {"success": True, "room": result.get("room") or {},
+                "streams": streams, "stream": streams[0]}
 
     # -------------------------------------------------------------- partitions
     def partitions(self) -> dict[str, Any]:

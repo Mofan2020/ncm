@@ -134,6 +134,8 @@ _JS_GLOBALS = {
     # 晋江的界面在 jjwxc.js 里（index.html 在 app.js 之前加载它）。
     "JjwxcUI",
     "jjwxcState",
+    # YouTube 页在 youtube.js 里（也在 app.js 之前加载）。
+    "YouTubeUI",
     # 弹幕的显示规则在 danmaku-display.js 里，主窗口和播放窗口都加载它。
     "DanmakuDisplay",
 }

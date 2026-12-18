@@ -56,6 +56,8 @@
                     data-i18n="bili.tab_messages"></button>
             <button class="top-tab" type="button" data-view="pixiv" data-sections="pixiv"
                     data-i18n="pixiv.title"></button>
+            <button class="top-tab" type="button" data-view="youtube" data-sections="youtube"
+                    data-i18n="youtube.title"></button>
             <button class="top-tab" type="button" data-view="jjwxc" data-sections="jjwxc"
                     data-i18n="jjwxc.title"></button>
         </nav>
@@ -113,6 +115,12 @@
                         <span class="home-card-title" data-i18n="pixiv.title"></span>
                         <span class="home-card-desc" data-i18n="home.entry_pixiv_desc"></span>
                         <span class="home-card-count" id="home-count-pixiv"></span>
+                    </button>
+                    <button class="home-card" type="button" data-entry="youtube" id="home-entry-youtube">
+                        <span class="home-card-icon" data-entry="youtube" data-icon="play" aria-hidden="true"></span>
+                        <span class="home-card-title" data-i18n="youtube.title"></span>
+                        <span class="home-card-desc" data-i18n="home.entry_youtube_desc"></span>
+                        <span class="home-card-count" id="home-count-youtube"></span>
                     </button>
                     <button class="home-card" type="button" data-entry="jjwxc" id="home-entry-jjwxc">
                         <span class="home-card-icon" data-entry="jjwxc" data-icon="file-text" aria-hidden="true"></span>
@@ -935,6 +943,90 @@
                 </div>
             </div>
         </section>
+
+        <!-- ========================= YouTube ========================= -->
+        <section class="view" id="view-youtube">
+            <div class="bili-page">
+                <div class="page-head">
+                    <button class="btn btn-icon" id="btn-youtube-back" type="button"
+                            data-icon="back" data-i18n-title="home.back_home" aria-label="back"></button>
+                    <h1 class="page-title" id="youtube-title" tabindex="-1" data-i18n="youtube.title"></h1>
+                </div>
+
+                <div class="top-tabs filter-seg" id="youtube-tabs" role="tablist">
+                    <button class="top-tab is-compact is-active" type="button" role="tab"
+                            data-youtube-tab="search" data-i18n="youtube.tab_search"></button>
+                    <button class="top-tab is-compact" type="button" role="tab"
+                            data-youtube-tab="favorites" data-i18n="youtube.tab_favorites"></button>
+                </div>
+
+                <p class="page-hint" data-i18n="youtube.subtitle"></p>
+
+                <div id="youtube-seg-search">
+                    <div class="source-search inline-form">
+                        <div class="search-wrapper">
+                            <input type="search" id="youtube-search-input" autocomplete="off"
+                                   spellcheck="false"
+                                   data-i18n-placeholder="youtube.search_placeholder">
+                        </div>
+                        <button id="btn-youtube-search" class="btn btn-primary" type="button"
+                                data-i18n="youtube.tab_search"></button>
+                    </div>
+                    <div class="bili-grid" id="youtube-results"></div>
+                    <div class="page-state" id="youtube-search-state"></div>
+                    <button id="btn-youtube-more" class="btn btn-sm btn-block" type="button"
+                            hidden data-i18n="youtube.load_more"></button>
+                </div>
+
+                <div id="youtube-seg-favorites" hidden>
+                    <div class="page-hint" data-i18n="youtube.read_only_note"></div>
+                    <div class="bili-grid" id="youtube-favorites"></div>
+                    <div class="page-state" id="youtube-favorites-state"></div>
+                    <div class="inline-form">
+                        <button id="btn-youtube-export" class="btn btn-secondary" type="button"
+                                data-i18n="youtube.export"></button>
+                        <button id="btn-youtube-import" class="btn btn-secondary" type="button"
+                                data-i18n="youtube.import"></button>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- ============ YouTube 视频：只读评论，无点赞/评论入口 ============ -->
+        <div class="modal" id="youtube-player-modal" hidden>
+            <div class="modal-backdrop" data-close="youtube-player-modal"></div>
+            <div class="modal-box modal-box-lg glass" role="dialog" aria-modal="true">
+                <header class="modal-head">
+                    <h2 data-i18n="youtube.video_title"></h2>
+                    <button class="btn btn-icon" type="button" data-close="youtube-player-modal"
+                            data-icon="close" data-i18n-title="bili.close_player"
+                            aria-label="close"></button>
+                </header>
+                <div class="modal-body">
+                    <div class="bili-video-name" id="youtube-video-name"></div>
+                    <div class="bili-video-wrap">
+                        <video id="youtube-video" class="bili-video" controls
+                               playsinline preload="none"></video>
+                    </div>
+                    <div class="bili-player-bar">
+                        <span class="muted" id="youtube-player-status"></span>
+                        <button id="btn-youtube-video-favorite" class="btn btn-sm btn-secondary"
+                                type="button"></button>
+                    </div>
+                    <div class="bili-detail">
+                        <div class="bili-detail-stats" id="youtube-player-meta"></div>
+                        <p class="page-hint" data-i18n="youtube.read_only_note"></p>
+                        <div class="bili-section">
+                            <div class="bili-section-title" data-i18n="youtube.comments"></div>
+                            <div class="bili-comment-list" id="youtube-comments"></div>
+                            <div class="page-state" id="youtube-comments-state"></div>
+                            <button class="btn btn-sm btn-block" id="btn-youtube-comments-more"
+                                    type="button" hidden data-i18n="youtube.comments_load_more"></button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
 
         <!-- ========================= jjwxc view ========================= -->
         <section class="view" id="view-jjwxc">
@@ -2916,6 +3008,34 @@
     </div>
 </div>
 
+<!-- ============ B站直播：只有画面，没有聊天/礼物/关注 ============ -->
+<div class="modal" id="bili-live-modal" hidden>
+    <div class="modal-backdrop" data-close="bili-live-modal"></div>
+    <div class="modal-box modal-box-lg glass" role="dialog" aria-modal="true">
+        <header class="modal-head">
+            <h2 data-i18n="bili.live_title"></h2>
+            <button class="btn btn-icon" type="button" data-close="bili-live-modal"
+                    data-icon="close" data-i18n-title="bili.close_player"
+                    aria-label="close"></button>
+        </header>
+        <div class="modal-body">
+            <div class="bili-video-name" id="bili-live-name"></div>
+            <div class="bili-video-wrap">
+                <video id="bili-live-video" class="bili-video" controls
+                       playsinline autoplay muted preload="none"></video>
+            </div>
+            <div class="bili-player-bar">
+                <span class="muted" id="bili-live-status"></span>
+            </div>
+            <div class="bili-detail">
+                <div class="bili-detail-head">
+                    <span class="bili-detail-title" id="bili-live-meta"></span>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
 <!-- ============ 投币：弹窗，X 或点背景都能关 ============ -->
 <div class="modal" id="bili-coin-modal" hidden>
     <div class="modal-backdrop" data-close="bili-coin-modal"></div>
@@ -3192,6 +3312,7 @@
 <script src="bili-player.js"></script>
 <script src="bili-overlay.js"></script>
 <script src="pixiv.js"></script>
+<script src="youtube.js"></script>
 <script src="bangumi-source.js"></script>
 <script src="jjwxc-reader.js"></script>
 <script src="jjwxc.js"></script>

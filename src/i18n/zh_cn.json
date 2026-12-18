@@ -630,7 +630,14 @@
     "search_placeholder": "搜索视频",
     "search_empty_title": "没有搜到视频",
     "search_empty_hint": "换个关键词，或者把分区改成「全部分区」",
-    "folder_name_empty": "收藏夹名字不能为空"
+    "folder_name_empty": "收藏夹名字不能为空",
+    "live_title": "B站直播",
+    "live_badge": "直播",
+    "live_viewers": "{count} 人在看",
+    "watch_live": "看直播",
+    "live_loading": "正在连接直播…",
+    "live_playing": "正在播放直播",
+    "live_failed": "直播暂时无法播放"
   },
   "cache": {
     "audio": "音频缓存",
@@ -762,7 +769,8 @@
     "partial_unavailable": "部分数据不可用",
     "subtitle": "从一个入口开始",
     "title": "选择分区",
-    "entry_jjwxc_desc": "搜晋江小说，在线读免费章节。"
+    "entry_jjwxc_desc": "搜晋江小说，在线读免费章节。",
+    "entry_youtube_desc": "无账号 · 只读评论 · 收藏在本地"
   },
   "local_video": {
     "add_folder": "添加文件夹",
@@ -1655,5 +1663,42 @@
       "sortType": "排序"
     },
     "unfavorite": "取消收藏"
+  },
+  "youtube": {
+    "title": "YouTube",
+    "tab_search": "搜索",
+    "tab_favorites": "本地收藏",
+    "subtitle": "不登录 · 只能看视频和评论 · 收藏保存在本机",
+    "search_placeholder": "搜索 YouTube 视频",
+    "read_only_note": "只读：不能评论、点赞或订阅；收藏只保存在本机",
+    "load_more": "加载更多",
+    "loading": "正在加载…",
+    "search_empty": "输入关键词搜索视频",
+    "no_results": "没有找到相关视频",
+    "favorite": "收藏",
+    "unfavorite": "取消收藏",
+    "favorite_failed": "收藏保存失败",
+    "favorite_saved": "已保存到本地收藏",
+    "favorite_removed": "已取消收藏",
+    "video_title": "视频",
+    "comments": "评论",
+    "comments_empty": "暂无评论",
+    "comments_load_more": "更多评论",
+    "comments_failed": "评论读取失败",
+    "likes": "赞 {count}",
+    "replies": "回复 {count}",
+    "creator_badge": "作者",
+    "views": "{count} 次观看",
+    "play_failed": "无法播放这个视频",
+    "no_stream": "这个视频没有可直接播放的格式",
+    "favorites_empty": "还没有本地收藏",
+    "fav_count": "本地收藏 {count}",
+    "export": "导出收藏",
+    "import": "导入收藏",
+    "export_done": "已导出 {count} 个收藏",
+    "import_done": "导入了 {added} 个收藏",
+    "export_failed": "导出失败",
+    "import_failed": "导入失败",
+    "rate_limited": "YouTube 请求太频繁：每 5 分钟最多 4 次，请稍后再试"
   }
 }

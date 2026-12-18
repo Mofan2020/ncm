@@ -71,6 +71,11 @@ BILI_API_BASE = "https://api.bilibili.com"
 #: ``-403`` when a stray ``w_rid`` shows up.
 BILI_PASSPORT_BASE = "https://passport.bilibili.com"
 
+#: 直播站的 API 是另一个域名（``api.live.bilibili.com``），和主站接口不共用
+#: 主机。直播只读：搜直播间、读直播间信息和播放地址。
+BILI_LIVE_API_BASE = "https://api.live.bilibili.com"
+LIVE_REFERER = "https://live.bilibili.com"
+
 #: The registration SMS route wants a fixed ``key`` next to the geetest
 #: parameters.  It is the key the registration page of the website sends;
 #: the route answers ``20000``（该版本已不支持当前功能）for a third party
@@ -785,6 +790,188 @@ class BiliClient:
             return []
         items = [self._from_search_item(item) for item in result if isinstance(item, dict)]
         return [item for item in items if item.get("bvid")]
+
+    def _live_headers(self) -> dict[str, str]:
+        return {
+            "User-Agent": BILI_UA,
+            "Referer": LIVE_REFERER,
+            "Origin": LIVE_REFERER,
+            "Accept": "application/json, text/plain, */*",
+        }
+
+    def _get_live(self, path: str, params: dict[str, Any] | None = None) -> dict[str, Any] | None:
+        """GET on the live API host; returns the parsed envelope or None."""
+        url = path if path.startswith("http") else BILI_LIVE_API_BASE + path
+        response = self._get_response(url, params, headers=self._live_headers())
+        if response is None:
+            return None
+        status = getattr(response, "status_code", 200)
+        if status != 200:
+            log.warning("bilibili live request %s answered HTTP %s", path, status)
+            return None
+        try:
+            payload = response.json()
+        except Exception as exc:  # noqa: BLE001
+            log.warning("bilibili live response %s is not JSON: %s", path, exc)
+            return None
+        return payload if isinstance(payload, dict) else None
+
+    def search_live(self, keyword: str, page: int = 1,
+                    page_size: int = 30) -> list[dict[str, Any]]:
+        """搜索直播间。返回统一形状的条目（``kind="live"``）。
+
+        B站的直播间搜索挂在主站搜索接口上（``search_type=live_room``），
+        不是直播站自己的域名；字段与视频不同，标题里同样带 ``<em>``。
+        """
+        keyword = str(keyword or "").strip()
+        if not keyword:
+            return []
+        self._ensure_buvid()
+        params: dict[str, Any] = {
+            "search_type": "live_room",
+            "keyword": keyword,
+            "page": max(1, int(page)),
+            "page_size": max(1, min(int(page_size), 50)),
+        }
+        params = sign_params(params, self._ensure_mixin_key())
+        payload = self._get("/x/web-interface/wbi/search/type", params)
+        if not payload or payload.get("code") != 0:
+            return []
+        data = payload.get("data") or {}
+        result = data.get("result")
+        if not isinstance(result, list):
+            return []
+        items: list[dict[str, Any]] = []
+        seen: set[int] = set()
+        for raw in result:
+            if not isinstance(raw, dict):
+                continue
+            room_id = _as_int(raw.get("roomid") or raw.get("room_id"))
+            if not room_id or room_id in seen:
+                continue
+            seen.add(room_id)
+            title = _strip_html(str(raw.get("title") or ""))
+            if not title:
+                continue
+            cover = _absolute_url(raw.get("user_cover") or raw.get("cover")
+                                  or raw.get("pic") or "")
+            if cover.startswith("//"):
+                cover = "https:" + cover
+            items.append({
+                "kind": "live",
+                "id": f"live:{room_id}",
+                "room_id": room_id,
+                "title": title,
+                "name": title,
+                "author": str(raw.get("uname") or raw.get("author") or ""),
+                "cover": cover,
+                "play_count": _as_int(raw.get("online"), 0),
+                "duration": 0,
+                "bvid": "",
+                "url": f"https://live.bilibili.com/{room_id}",
+            })
+        return items
+
+    def live_room(self, room_id: int | str) -> dict[str, Any]:
+        """一个直播间的信息和可直接播放的流地址（只读）。
+
+        ``getRoomPlayInfo`` 返回的是带签名的 CDN 地址，过一段时间就过期；
+        不缓存它。只认 HLS 与 HTTP-FLV 两种；HLS 给网页 ``<video>`` 用，
+        FLV 留给有 MSE 的播放器。
+        """
+        try:
+            rid = int(room_id)
+        except (TypeError, ValueError):
+            rid = 0
+        if rid <= 0:
+            return {"success": False, "error": "直播间编号不正确"}
+        info = self._get_live("/room/v1/Room/get_info", {"room_id": rid})
+        if not info or info.get("code") != 0:
+            return {"success": False, "error": "直播间不存在或暂时无法访问"}
+        data = info.get("data") or {}
+        room_info = data if isinstance(data, dict) else {}
+        # getInfoByRoom 在无登录下会回 -352 风控；get_info 公开可用。
+        live_status = _as_int(room_info.get("live_status"), 0)
+        room = {
+            "room_id": _as_int(room_info.get("room_id") or rid),
+            "title": str(room_info.get("title") or ""),
+            "author": str(room_info.get("uname") or ""),
+            "cover": _absolute_url(room_info.get("user_cover")
+                                   or room_info.get("cover") or ""),
+            "online": _as_int(room_info.get("online"), 0),
+            "live_status": live_status,
+            "url": f"https://live.bilibili.com/{rid}",
+        }
+        if live_status != 1:
+            return {"success": False, "error": "主播还没有开播",
+                    "room": room}
+
+        play = self._get_live("/xlive/web-room/v2/index/getRoomPlayInfo", {
+            "room_id": rid,
+            "protocol": "0,1",
+            "format": "0,1,2",
+            "codec": "0,1",
+            "qn": 10000,
+            "platform": "web",
+            "ptype": 8,
+            "dolby": 5,
+            "panorama": 1,
+        })
+        if not play or play.get("code") != 0:
+            return {"success": False, "error": "读取直播播放地址失败",
+                    "room": room}
+        playurl = ((play.get("data") or {}).get("playurl_info") or {}).get("playurl")
+        streams = playurl.get("stream") if isinstance(playurl, dict) else None
+        found: list[dict[str, Any]] = []
+        if isinstance(streams, list):
+            for stream in streams:
+                if not isinstance(stream, dict):
+                    continue
+                protocol = str(stream.get("protocol_name") or "")
+                formats = stream.get("format")
+                if not isinstance(formats, list):
+                    continue
+                for fmt in formats:
+                    if not isinstance(fmt, dict):
+                        continue
+                    format_name = str(fmt.get("format_name") or "")
+                    codecs = fmt.get("codec")
+                    if not isinstance(codecs, list):
+                        continue
+                    for codec in codecs:
+                        if not isinstance(codec, dict):
+                            continue
+                        base_url = str(codec.get("base_url") or "")
+                        if not base_url:
+                            continue
+                        codec_name = str(codec.get("codec_name") or "")
+                        current_qn = _as_int(codec.get("current_qn"), 0)
+                        for host_info in codec.get("url_info") or []:
+                            if not isinstance(host_info, dict):
+                                continue
+                            host = str(host_info.get("host") or "")
+                            extra = str(host_info.get("extra") or "")
+                            if not host:
+                                continue
+                            url = host.rstrip("/") + base_url + extra
+                            if not url.startswith(("http://", "https://")):
+                                continue
+                            found.append({
+                                "url": url,
+                                "protocol": protocol,
+                                "format": format_name,
+                                "codec": codec_name,
+                                "qn": current_qn,
+                            })
+        if not found:
+            return {"success": False, "error": "没有找到可播放的直播流",
+                    "room": room}
+        # HLS 优先（网页 <video> 原生能放），同协议下原画优先。
+        found.sort(key=lambda item: (
+            0 if item["protocol"] == "http_hls" else 1,
+            -int(item["qn"] or 0),
+        ))
+        return {"success": True, "room": room, "streams": found}
 
     def search_pgc(
         self,

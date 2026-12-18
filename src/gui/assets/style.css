@@ -4364,3 +4364,57 @@ overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
     color: #f43f5e;
     background: rgba(244, 63, 94, 0.14);
 }
+
+/* 直播卡片：角标是「直播」，不是视频时长。 */
+.vc-dur.vc-live {
+    background: #f43f5e;
+    color: #fff;
+    font-weight: 600;
+}
+
+/* YouTube 评论（只读）：作者、正文、点赞/回复数。 */
+.yt-comment {
+    padding: 10px 0;
+    border-bottom: 1px solid var(--border);
+}
+
+.yt-comment:last-child { border-bottom: none; }
+
+.yt-comment-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    font-size: 12px;
+    color: var(--muted);
+}
+
+.yt-comment-author {
+    color: var(--text);
+    font-weight: 600;
+}
+
+.yt-comment-badge {
+    padding: 1px 6px;
+    border-radius: 999px;
+    background: rgba(244, 63, 94, 0.14);
+    color: #f43f5e;
+    font-size: 11px;
+}
+
+.yt-comment-text {
+    margin: 6px 0;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    font-size: 13px;
+    line-height: 1.55;
+}
+
+.yt-comment-foot {
+    display: flex;
+    gap: 14px;
+    font-size: 12px;
+    color: var(--muted);
+}
+
+.yt-fav-btn { min-width: 78px; }

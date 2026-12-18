@@ -4308,3 +4308,76 @@ Bangumi 的规则源在客户端里显示「规则不能用：{detail}」（`ban
 恢复步骤：把上面四处入口加回 `index.html`，`COMBINED_SOURCES` 加回 `'bangumi'`，
 `combined.bangumiDone` 的默认值与重置行改回 `false`，README 补回，去掉设置页签
 与面板的 `hidden`。
+
+## 2026-12-18 · YouTube 只读来源与 B 站直播（v3.40.0）
+
+需求：YouTube 不登录、只读评论、本地收藏并支持导出导入；B 站搜索能搜到直播、
+点开只看画面。用户另外要求 YouTube 请求每 5 分钟最多 4 次，实现里加了进程级
+滑动窗口限流。
+
+### YouTube
+
+- `src/core/youtube.py`：只走 `youtubei/v1/search`（WEB）、`player`（ANDROID）、
+  `next`（WEB，评论与翻页共用）；不登录、不带 Cookie、没有写接口。搜索第 1 页存
+  continuation，下一页只发 `continuation`；没有 token 不再请求。视频取
+  `streamingData.formats` 里 `avc1` + `mp4a` 的带声音 MP4（实测最高 360p）；
+  自适应流没有可用直链，不把它当可选画质。评论从 `engagementPanels` 的
+  `engagement-panel-comments-section` 取 token，解析
+  `frameworkUpdates.entityBatchUpdate.mutations[].payload.commentEntityPayload`
+  并按 `commentKey` 关联。视频编号用正则校验。
+- `YouTubeRateLimiter`：模块级共享实例，所有 `YouTubeClient` 共用；5 分钟
+  （300 秒）滑动窗口最多 4 次请求。每个 `_post` 先占位再发请求，失败也计数；
+  第 5 次不创建 HTTP 请求，返回 `error_key="youtube.rate_limited"` 和剩余秒数。
+  `/yt` 代理的媒体流量不占这个额度（那是播放分片，不是 InnerTube API）。
+- `src/core/youtube_store.py`：收藏写在配置目录里（跟 settings.yaml 同目录）的
+  `youtube.json`，上限 1000，导出/导入按 id 合并去重。
+- `src/gui/youtube_bridge.py` 与 `src/gui/bridge.py`：`youtube_*` 方法；导出/导入
+  走原生保存/打开对话框；播放地址只给 `/m/<token>/yt?u=` 代理地址，代理不可用时
+  `available=false`，不把原始 googlevideo 地址交给页面。
+- 前端：顶部 YouTube 标签、首页卡片、搜索/本地收藏两个页签和只读视频弹窗；
+  `src/gui/assets/youtube.js` 的 `init()/enter()` 不发搜索请求，只在提交搜索、
+  点卡片、点更多评论/更多结果、点收藏时调用桥。错误文案优先读 `error_key`，
+  限流中英文提示都有。Esc 或关闭按钮会停视频并清空 `src`，异步返回的旧请求
+  不能把已关掉的播放器重新打开。
+- `src/core/mediaserver.py`：`/yt` 只放行 `googlevideo.com`、`*.googlevideo.com`，
+  转发 Range/206/Content-Range，`Cache-Control: no-store`（签名地址按 IP 过期）。
+
+### B 站直播
+
+- `src/core/bilibili.py`：`search_live()` 走 WBI 搜索 `search_type=live_room`
+  （字段 `roomid`/`title`/`uname`/`online`/`user_cover`，剥离标题里的 `<em>`）；
+  `live_room()` 先读 `/room/v1/Room/get_info`（`getInfoByRoom` 无登录回 `-352`
+  风控，改用公开的 get_info），再读 `/xlive/web-room/v2/index/getRoomPlayInfo`，
+  整理 HLS/FLV 候选，按 HLS 优先、qn 最高排序；`live_status != 1` 返回「没有开播」
+  且不再请求播放地址。
+- `src/gui/bilibili_bridge.py`：`search_live` 带缓存，`live_room` 把流地址改写成
+  `/bl?u=`；`track_payload` 保留 `kind="live"`、`room_id`、空白 `bvid`，不把
+  直播间混进视频列表。
+- `src/gui/bridge.py`：`search_bilibili_tracks(..., live=True)` 把直播间并入
+  `tracks`（播放器来源搜索不传，仍只有视频）；新增 `get_bilibili_live_room`。
+- `src/core/mediaserver.py`：`/bl` 白名单放行 B 站及 `*.acgvideo.com`，补直播
+  Referer/Origin，读取 m3u8 后把变体/分片/`EXT-X-MAP`/`EXT-X-KEY` 的 URI 全部
+  改写成本机 `/bl` 地址；分片直接流式转发。页面 `<video>` 不直接访问 CDN。
+- 前端：B 站搜索调用 `search_bilibili_tracks(..., live=true)`；直播卡片显示
+  「直播」角标和「看直播」，隐藏下载按钮；点开使用 `#bili-live-modal` 的
+  `<video>`（muted/autoplay）只播画面，没有聊天、礼物、关注、弹幕入口；关闭、
+  切换或 Esc 会暂停并清空 `src`。
+
+### 验证
+
+- `tests/test_youtube.py`：搜索两页与无 token 停止、不发送 Cookie、ANDROID player
+  选带声音 MP4、评论 continuation 与 payload、限流 4/5 分钟（前 4 次成功、第 5 次
+  无 HTTP 请求、299.9 秒仍拦、300 秒放行）、评论首跳占两次请求、多个 client
+  共享额度、本地收藏与导出导入。
+- `tests/test_bilibili_live.py`：直播搜索字段、`get_info` + `getRoomPlayInfo`
+  URL 组装、未开播不发播放请求、bridge 代理、直播/视频 payload 分离、`/bl` m3u8
+  改写与 Referer、白名单。
+- `scripts/check-youtube-js.mjs`（已接进 `tests/test_node_checks.py` 和 CI）：进入
+  不发请求、搜索、收藏只写本地、打开视频拿代理流、读评论/更多、没有评论输入或
+  点赞按钮、本地收藏导出导入。
+- `scripts/check-source-search.mjs` 增加「B站搜索把直播间也一起问」断言。
+- 真实 YouTube 请求在用户提醒后停止，之后没有再次探测；B 站直播接口在实现前做过
+  一次只读探测，后续只用假数据。
+- 还没做：Windows WebView2 不原生支持 HLS，直播暂只在 macOS WebKit 播放；如需
+  Windows 支持要另加 HLS/MSE 播放库（第三方资源先问用户）。YouTube 真机播放需
+  安装 v3.40.0 手动确认。

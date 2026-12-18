@@ -630,7 +630,14 @@
     "search_placeholder": "Search videos",
     "search_empty_title": "No video found",
     "search_empty_hint": "Try another keyword, or set the partition back to all partitions",
-    "folder_name_empty": "The folder needs a name"
+    "folder_name_empty": "The folder needs a name",
+    "live_title": "Bilibili Live",
+    "live_badge": "LIVE",
+    "live_viewers": "{count} watching",
+    "watch_live": "Watch live",
+    "live_loading": "Connecting to the live stream…",
+    "live_playing": "Playing live",
+    "live_failed": "This live stream cannot be played right now"
   },
   "cache": {
     "audio": "Audio cache",
@@ -762,7 +769,8 @@
     "partial_unavailable": "Some data unavailable",
     "subtitle": "Start from one place",
     "title": "Choose a section",
-    "entry_jjwxc_desc": "Search JJWXC novels and read the free chapters."
+    "entry_jjwxc_desc": "Search JJWXC novels and read the free chapters.",
+    "entry_youtube_desc": "No account · read-only comments · favorites on this machine"
   },
   "local_video": {
     "add_folder": "Add folder",
@@ -1655,5 +1663,42 @@
       "sortType": "Order"
     },
     "unfavorite": "Remove from favourites"
+  },
+  "youtube": {
+    "title": "YouTube",
+    "tab_search": "Search",
+    "tab_favorites": "Local favorites",
+    "subtitle": "No account · watch videos and read comments · favorites stay on this machine",
+    "search_placeholder": "Search YouTube videos",
+    "read_only_note": "Read-only: no comments, likes or subscriptions; favorites are stored locally",
+    "load_more": "Load more",
+    "loading": "Loading…",
+    "search_empty": "Enter a keyword to search videos",
+    "no_results": "No videos found",
+    "favorite": "Favorite",
+    "unfavorite": "Remove",
+    "favorite_failed": "Could not save the favorite",
+    "favorite_saved": "Saved to local favorites",
+    "favorite_removed": "Removed from favorites",
+    "video_title": "Video",
+    "comments": "Comments",
+    "comments_empty": "No comments",
+    "comments_load_more": "More comments",
+    "comments_failed": "Could not load comments",
+    "likes": "{count} likes",
+    "replies": "{count} replies",
+    "creator_badge": "Creator",
+    "views": "{count} views",
+    "play_failed": "This video cannot be played",
+    "no_stream": "No directly playable format for this video",
+    "favorites_empty": "No local favorites yet",
+    "fav_count": "{count} local favorites",
+    "export": "Export favorites",
+    "import": "Import favorites",
+    "export_done": "Exported {count} favorites",
+    "import_done": "Imported {added} favorites",
+    "export_failed": "Export failed",
+    "import_failed": "Import failed",
+    "rate_limited": "Too many YouTube requests: at most 4 every 5 minutes, please wait"
   }
 }

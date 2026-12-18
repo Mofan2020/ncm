@@ -26,6 +26,7 @@ import hashlib
 import logging
 import mimetypes
 import os
+import re
 import secrets
 import subprocess
 import tempfile
@@ -35,7 +36,7 @@ from collections.abc import Callable, Iterable
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
-from urllib.parse import parse_qs, quote, unquote, urlparse
+from urllib.parse import parse_qs, quote, unquote, urljoin, urlparse
 
 import requests
 
@@ -187,6 +188,14 @@ class _Handler(BaseHTTPRequestHandler):
                 # backend, so the webview asks the loopback for the bytes.
                 # ``alt`` repeats: the other hosts the same file is on.
                 self._bili(query.get("u", [""])[0], query.get("alt", []), send_body)
+            elif route == "yt":
+                # YouTube 视频直链代理。googlevideo 的地址带签名、又按出口 IP
+                # 绑定，交给后端流式转发；Range 照转，播放器拖动才正常。
+                self._youtube(query.get("u", [""])[0], send_body)
+            elif route == "bl":
+                # B站直播 CDN 代理：改写 m3u8 里的分片地址，页面的 <video>
+                # 只和本机回环说话，Referer 由后端补。
+                self._bili_live(query.get("u", [""])[0], send_body)
             elif route == "bgm":
                 # Bangumi picture proxy.  The covers live on ``lain.bangumi.lat``
                 # (or the matching host of another mirror).  They never change
@@ -889,6 +898,130 @@ class _Handler(BaseHTTPRequestHandler):
             except OSError:
                 pass
 
+    def _youtube(self, url: str, send_body: bool) -> None:
+        """Stream a YouTube googlevideo url through the loopback server."""
+        if not _is_youtube_media_url(url):
+            self._error(403, "url not allowed")
+            return
+        headers = dict(_YOUTUBE_HEADERS)
+        range_header = self.headers.get("Range")
+        if range_header:
+            headers["Range"] = range_header
+        try:
+            response = self.media.session.get(
+                url, headers=headers, stream=True, timeout=(6, 20))
+        except (requests.exceptions.RequestException, OSError) as exc:
+            log.warning("youtube media unreachable (%s): %s", _host_of(url), exc)
+            self._error(502, "upstream error")
+            return
+        try:
+            status = response.status_code
+            if status not in (200, 206):
+                log.info("youtube media refused HTTP %s", status)
+                self._error(502, "upstream refused")
+                return
+            extra = {
+                "Accept-Ranges": response.headers.get("accept-ranges", "bytes"),
+                "Cache-Control": "no-store",
+            }
+            content_range = response.headers.get("content-range")
+            if content_range:
+                extra["Content-Range"] = content_range
+            total = response.headers.get("content-length")
+            content_type = response.headers.get(
+                "content-type", "video/mp4").split(";")[0].strip()
+            self._send_headers(
+                status, content_type or "video/mp4",
+                int(total) if total and total.isdigit() else None, extra)
+            if not send_body:
+                return
+            for chunk in response.iter_content(CHUNK):
+                if chunk:
+                    self.wfile.write(chunk)
+        except (BrokenPipeError, ConnectionResetError):
+            self.close_connection = True
+        finally:
+            response.close()
+
+    def _bili_live(self, url: str, send_body: bool) -> None:
+        """Proxy a Bilibili live stream, rewriting HLS playlists.
+
+        The CDN checks ``Referer: https://live.bilibili.com``; the webview
+        cannot set it on ``<video>``.  HLS playlists point at relative
+        segments, so every URI (variants, segments, EXT-X-MAP) is rewritten
+        to a loopback ``/bl`` URL; segments stream straight through.
+        """
+        if not _is_bili_live_url(url):
+            self._error(403, "url not allowed")
+            return
+        headers = dict(_LIVE_HEADERS)
+        range_header = self.headers.get("Range")
+        if range_header:
+            headers["Range"] = range_header
+        session = self.media.session
+        bili_cookie = self.media.bili_cookie
+        if bili_cookie:
+            headers["Cookie"] = bili_cookie
+        try:
+            response = session.get(url, headers=headers, stream=True, timeout=(6, 20))
+        except (requests.exceptions.RequestException, OSError) as exc:
+            log.warning("bilibili live unreachable (%s): %s", _host_of(url), exc)
+            self._error(502, "upstream error")
+            return
+        try:
+            if response.status_code not in (200, 206):
+                log.info("bilibili live refused (%s): http %s",
+                         _host_of(url), response.status_code)
+                self._error(502, "upstream error")
+                return
+            content_type = (response.headers.get("content-type") or "").split(";")[0].strip()
+            path_lower = urlparse(url).path.lower()
+            is_playlist = ("mpegurl" in content_type.lower()
+                           or path_lower.endswith(".m3u8"))
+            if is_playlist:
+                raw = b"".join(response.iter_content(64 * 1024))
+                text = raw.decode("utf-8", errors="replace")
+                out_lines: list[str] = []
+                for line in text.splitlines():
+                    stripped = line.strip()
+                    if not stripped:
+                        out_lines.append(line)
+                        continue
+                    if stripped.startswith("#"):
+                        out_lines.append(_rewrite_hls_attributes(line, url, self.media))
+                    else:
+                        absolute = urljoin(url, stripped)
+                        proxied = self.media.url_for_live(absolute)
+                        out_lines.append(proxied or stripped)
+                body = ("\n".join(out_lines) + "\n").encode("utf-8")
+                self._send_headers(200, "application/vnd.apple.mpegurl", len(body), {
+                    "Cache-Control": "no-store",
+                })
+                if send_body:
+                    self.wfile.write(body)
+                return
+            total = response.headers.get("content-length")
+            content_type = content_type or _content_type_for(Path(urlparse(url).path))
+            extra = {
+                "Accept-Ranges": response.headers.get("accept-ranges", "bytes"),
+                "Cache-Control": "no-store",
+            }
+            content_range = response.headers.get("content-range")
+            if content_range:
+                extra["Content-Range"] = content_range
+            self._send_headers(
+                response.status_code, content_type or "application/octet-stream",
+                int(total) if total and total.isdigit() else None, extra)
+            if not send_body:
+                return
+            for chunk in response.iter_content(CHUNK):
+                if chunk:
+                    self.wfile.write(chunk)
+        except (BrokenPipeError, ConnectionResetError, requests.exceptions.RequestException):
+            self.close_connection = True
+        finally:
+            response.close()
+
     def _pixiv(self, url: str, send_body: bool) -> None:
         """Serve a pixiv picture.
 
@@ -1207,6 +1340,55 @@ _BILI_HOST_SUFFIXES = (
     ".bilibili.com",
     ".mountaintoys.cn",
 )
+
+
+def _is_youtube_media_url(url: str) -> bool:
+    """Only googlevideo's signed media hosts; never an open proxy."""
+    try:
+        parsed = urlparse(str(url or ""))
+    except ValueError:
+        return False
+    if parsed.scheme not in ("http", "https"):
+        return False
+    host = (parsed.hostname or "").lower()
+    return host == "googlevideo.com" or host.endswith(".googlevideo.com")
+
+
+_YOUTUBE_HEADERS = {
+    "User-Agent": _UA,
+    "Accept": "*/*",
+}
+
+_LIVE_HEADERS = {
+    "User-Agent": _UA,
+    "Referer": "https://live.bilibili.com/",
+    "Origin": "https://live.bilibili.com",
+    "Accept": "*/*",
+}
+
+
+def _is_bili_live_url(url: str) -> bool:
+    """Whether a live CDN url is one of Bilibili's own media hosts."""
+    if _is_bili_url(url):
+        return True
+    try:
+        parsed = urlparse(str(url or ""))
+    except ValueError:
+        return False
+    if parsed.scheme not in ("http", "https"):
+        return False
+    host = (parsed.hostname or "").lower()
+    return host.endswith(".live-play.acgvideo.com") or host.endswith(".acgvideo.com")
+
+
+def _rewrite_hls_attributes(line: str, base_url: str, media: Any) -> str:
+    """Rewrite ``URI="..."`` attributes in an HLS tag (EXT-X-MAP/KEY/MEDIA)."""
+    def replace(match: Any) -> str:
+        target = match.group(1)
+        absolute = urljoin(base_url, target)
+        proxied = media.url_for_live(absolute)
+        return f'URI="{proxied or target}"'
+    return re.sub(r'URI="([^"]+)"', replace, line)
 
 
 def _is_bili_url(url: str) -> bool:
@@ -1622,6 +1804,18 @@ class MediaServer:
                 continue
             proxied += f"&alt={quote(str(alt), safe='')}"
         return proxied
+
+    def url_for_youtube(self, url: str) -> str | None:
+        """Proxy a googlevideo url so the webview only talks to loopback."""
+        if not _is_youtube_media_url(url):
+            return None
+        return f"{self.base_url}/yt?u={quote(str(url), safe='')}"
+
+    def url_for_live(self, url: str) -> str | None:
+        """Proxy a Bilibili live HLS URL (playlists get rewritten)."""
+        if not _is_bili_live_url(url):
+            return None
+        return f"{self.base_url}/bl?u={quote(str(url), safe='')}"
 
     def url_for_pixiv(self, url: str) -> str | None:
         """Proxy a pixiv image url through the loopback server.

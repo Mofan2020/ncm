@@ -149,6 +149,8 @@ async function boot() {
         loadBiliAccount();
         // Pixiv 的接线放在这里：翻译已经装好（t() 能用），api 也已经在了。
         if (window.PixivUI) PixivUI.init();
+        // YouTube 页的接线；进入页面不会自动发请求。
+        if (window.YouTubeUI) YouTubeUI.init();
         showHome();
         watchSystemTheme();
         initMediaSession();
@@ -3046,6 +3048,9 @@ function showView(name) {
     if (name === 'pixiv' && window.PixivUI) {
         PixivUI.enter();
     }
+    if (name === 'youtube' && window.YouTubeUI) {
+        YouTubeUI.enter();
+    }
     // 聚合搜索的筛选栏是按来源现生成的：第一次进来先把表拉好再画。
     if (name === 'search') {
         prepareCombinedFilters().then(() => renderCombinedFilterBar());
@@ -3073,6 +3078,7 @@ function currentSection(name) {
     if (name === 'bili' || name === 'bili-download') return 'bili';
     if (name === 'bangumi') return 'bangumi';
     if (name === 'pixiv') return 'pixiv';
+    if (name === 'youtube') return 'youtube';
     if (name === 'jjwxc') return 'jjwxc';
     if (name === 'home' || name === 'search') return name === 'search' ? 'search' : 'home';
     return 'netease';
@@ -8901,6 +8907,7 @@ async function updateHomeCounts() {
     const neteaseLine = document.getElementById('home-count-netease');
     const biliLine = document.getElementById('home-count-bili');
     const bangumiLine = document.getElementById('home-count-bangumi');
+    const youtubeLine = document.getElementById('home-count-youtube');
     const foot = document.getElementById('home-foot');
     if (neteaseLine) {
         neteaseLine.textContent = '--';
@@ -8913,6 +8920,10 @@ async function updateHomeCounts() {
     if (bangumiLine) {
         bangumiLine.textContent = '--';
         bangumiLine.classList.remove('is-empty');
+    }
+    if (youtubeLine) {
+        youtubeLine.textContent = '--';
+        youtubeLine.classList.remove('is-empty');
     }
     if (foot) foot.hidden = true;
     let failed = false;
@@ -8975,6 +8986,26 @@ async function updateHomeCounts() {
         }
     }
 
+    // YouTube：只读本地收藏数，不发网络请求。
+    if (youtubeLine) {
+        if (!bridgeHas('youtube_favorites')) {
+            youtubeLine.classList.add('is-empty');
+        } else {
+            try {
+                const result = await state.api.youtube_favorites();
+                if (result && result.success) {
+                    youtubeLine.textContent = t('youtube.fav_count', {
+                        count: Number(result.count || 0),
+                    });
+                } else {
+                    youtubeLine.classList.add('is-empty');
+                }
+            } catch (err) {
+                youtubeLine.classList.add('is-empty');
+            }
+        }
+    }
+
     if (failed && foot) foot.hidden = false;
 }
 
@@ -9020,6 +9051,17 @@ function openHomeEntry(entry, byKeyboard) {
         showSection('pixiv');
         if (window.PixivUI) PixivUI.enter();
         focusPageTitle('pixiv-title');
+        return;
+    }
+    if (entry === 'youtube') {
+        showSection('youtube');
+        if (window.YouTubeUI) YouTubeUI.enter();
+        if (byKeyboard) {
+            const input = document.getElementById('youtube-search-input');
+            if (input) input.focus();
+        } else {
+            focusPageTitle('youtube-title');
+        }
         return;
     }
     if (entry === 'bangumi') {
@@ -10447,8 +10489,9 @@ function renderBiliChips() {
 /** One video card: the picture opens the page, the buttons play and download. */
 function biliCardElement(track, options) {
     const opts = options || {};
+    const isLive = track && track.kind === 'live';
     const wrap = document.createElement('div');
-    wrap.className = 'bili-card-wrap';
+    wrap.className = 'bili-card-wrap' + (isLive ? ' bili-card-live' : '');
     // 收藏夹里可以勾选：勾上几个，底下的批量条才出现。复选框放在卡片
     // 外面——按钮里塞按钮是不合法的标记。
     if (opts.selectable) {
@@ -10478,8 +10521,9 @@ function biliCardElement(track, options) {
         thumb.appendChild(image);
     }
     const duration = document.createElement('span');
-    duration.className = 'vc-dur';
-    duration.textContent = track.duration ? fmtTime(track.duration) : '';
+    duration.className = 'vc-dur' + (isLive ? ' vc-live' : '');
+    duration.textContent = isLive ? t('bili.live_badge')
+        : (track.duration ? fmtTime(track.duration) : '');
     thumb.appendChild(duration);
     card.appendChild(thumb);
     const title = document.createElement('span');
@@ -10507,10 +10551,16 @@ function biliCardElement(track, options) {
     }
     const plays = document.createElement('span');
     plays.className = 'vc-plays';
-    plays.textContent = t('bili.plays', { count: formatPlayCount(track.play_count) });
+    plays.textContent = isLive
+        ? t('bili.live_viewers', { count: formatPlayCount(track.play_count) })
+        : t('bili.plays', { count: formatPlayCount(track.play_count) });
     sub.appendChild(plays);
     card.appendChild(sub);
     card.addEventListener('click', () => {
+        if (isLive) {
+            playBiliLive(track);
+            return;
+        }
         const url = track.url || '';
         if (url) state.api.open_external(url);
     });
@@ -10522,15 +10572,20 @@ function biliCardElement(track, options) {
     const playButton = document.createElement('button');
     playButton.className = 'btn btn-sm btn-secondary';
     playButton.type = 'button';
-    playButton.textContent = t('bili.play');
-    playButton.addEventListener('click', () => playBiliTrack(track));
-    const downloadButton = document.createElement('button');
-    downloadButton.className = 'btn btn-sm btn-secondary';
-    downloadButton.type = 'button';
-    downloadButton.textContent = t('bili.download_add');
-    downloadButton.addEventListener('click', () => queueBiliDownload(track));
+    playButton.textContent = isLive ? t('bili.watch_live') : t('bili.play');
+    playButton.addEventListener('click', () => {
+        if (isLive) playBiliLive(track);
+        else playBiliTrack(track);
+    });
     actions.appendChild(playButton);
-    actions.appendChild(downloadButton);
+    if (!isLive) {
+        const downloadButton = document.createElement('button');
+        downloadButton.className = 'btn btn-sm btn-secondary';
+        downloadButton.type = 'button';
+        downloadButton.textContent = t('bili.download_add');
+        downloadButton.addEventListener('click', () => queueBiliDownload(track));
+        actions.appendChild(downloadButton);
+    }
     wrap.appendChild(actions);
     return wrap;
 }
@@ -10750,7 +10805,7 @@ async function runBiliSearch(more) {
             return;
         }
         const result = await state.api.search_bilibili_tracks(
-            search.word, search.partition, search.order, search.page, 30);
+            search.word, search.partition, search.order, search.page, 30, true);
         if (!result || !result.success) {
             search.error = bridgeFailure(result, 'error.network');
             search.loading = false;
@@ -12550,6 +12605,93 @@ function armBiliPlaybackReport(videoEl) {
     videoEl.addEventListener('playing', start);
     videoEl.addEventListener('pause', () => stop(2));
     videoEl.addEventListener('ended', () => stop(4));
+}
+
+/** 正在看的直播间。只读：没有聊天、礼物、关注这些互动。 */
+const biliLive = {roomId: 0};
+
+/** 关掉直播画面并释放连接。 */
+function stopBiliLive() {
+    const video = document.getElementById('bili-live-video');
+    if (video) {
+        try { video.pause(); } catch (err) { /* 还没开始播 */ }
+        video.removeAttribute('src');
+        try { video.load(); } catch (err) { /* 测试环境没有 load */ }
+    }
+    biliLive.roomId = 0;
+}
+
+function closeBiliLive() {
+    stopBiliLive();
+    closeModal('bili-live-modal');
+}
+
+/**
+ * Open a live room and play its HLS stream.
+ *
+ * The CDN URL goes through the backend proxy (`/bl`), which adds the live
+ * Referer and rewrites the m3u8 segments to loopback URLs.  No login, no
+ * interaction: the user can only watch the picture.
+ */
+async function playBiliLive(track) {
+    const roomId = Number((track && track.room_id) || 0);
+    if (!roomId) {
+        showToast('error', t('bili.live_failed'));
+        return;
+    }
+    if (!bridgeHas('get_bilibili_live_room')) {
+        showToast('error', t('error.unknown'));
+        return;
+    }
+    const name = document.getElementById('bili-live-name');
+    const meta = document.getElementById('bili-live-meta');
+    const status = document.getElementById('bili-live-status');
+    const video = document.getElementById('bili-live-video');
+    if (name) name.textContent = (track && track.name) || '';
+    if (meta) meta.textContent = '';
+    if (status) status.textContent = t('bili.live_loading');
+    biliLive.roomId = roomId;
+    stopBiliLive();
+    biliLive.roomId = roomId;
+    openModal('bili-live-modal');
+    try {
+        const result = await state.api.get_bilibili_live_room(roomId);
+        if (!result || !result.success) {
+            if (status) status.textContent = (result && result.error)
+                || t('bili.live_failed');
+            return;
+        }
+        if (biliLive.roomId !== roomId) return;
+        const room = result.room || {};
+        const streams = result.streams || [];
+        const stream = streams.find((item) => item && item.protocol === 'http_hls')
+            || result.stream || streams[0] || null;
+        if (name) name.textContent = room.title || (track && track.name) || '';
+        if (meta) {
+            meta.textContent = (room.title || '') + (track && track.artists
+                ? ' · ' + track.artists : '');
+        }
+        if (!stream || !stream.url) {
+            if (status) status.textContent = t('bili.live_failed');
+            return;
+        }
+        if (!video) {
+            if (status) status.textContent = t('bili.live_failed');
+            return;
+        }
+        video.addEventListener('error', () => {
+            if (biliLive.roomId === roomId && status) {
+                status.textContent = t('bili.live_failed');
+            }
+        }, {once: true});
+        video.src = stream.url;
+        video.load();
+        if (status) status.textContent = t('bili.live_playing');
+        const started = video.play();
+        if (started && typeof started.catch === 'function') started.catch(() => {});
+    } catch (err) {
+        if (status) status.textContent = t('bili.live_failed');
+    }
 }
 
 /** Play one video in the client. */
@@ -15058,6 +15200,9 @@ function bindSectionEvents() {
     document.querySelectorAll('[data-close="bili-player-modal"]').forEach((el) => {
         el.addEventListener('click', () => closeBiliPlayer());
     });
+    document.querySelectorAll('[data-close="bili-live-modal"]').forEach((el) => {
+        el.addEventListener('click', () => closeBiliLive());
+    });
     // The capture phase runs before the generic Esc handler, so the playback
     // and the polling are stopped before the panel disappears.
     document.addEventListener('keydown', (event) => {
@@ -15065,6 +15210,7 @@ function bindSectionEvents() {
         const open = document.querySelector('.modal:not([hidden])');
         if (!open) return;
         if (open.id === 'bili-player-modal') closeBiliPlayer();
+        if (open.id === 'bili-live-modal') closeBiliLive();
         if (open.id === 'account-center-modal') stopBiliLoginPolling();
     }, true);
 }

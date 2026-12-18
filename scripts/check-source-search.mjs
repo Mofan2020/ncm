@@ -249,9 +249,9 @@ const harness = `
 
         /* ---------------- 3) B站页自己的搜索 ------------------------------ */
         const biliCalls = [];
-        state.api.search_bilibili_tracks = async (word, partition, order, page, size) => {
+        state.api.search_bilibili_tracks = async (word, partition, order, page, size, live) => {
             biliCalls.push({word: word, partition: partition, order: order,
-                            page: page, size: size});
+                            page: page, size: size, live: live});
             return {
                 success: true,
                 tracks: [{bvid: 'BV9', name: '视频', artists: 'UP', cover_url: '',
@@ -334,6 +334,9 @@ check('B站搜索把关键词/分区/排序/页码原样交给后端',
     r.biliFirstCall && r.biliFirstCall.word === '猫'
     && r.biliFirstCall.partition === '28' && r.biliFirstCall.order === 'play'
     && r.biliFirstCall.page === 1 && r.biliFirstCall.size === 30,
+    JSON.stringify(r.biliFirstCall));
+check('B站搜索把直播间也一起问',
+    r.biliFirstCall && r.biliFirstCall.live === true,
     JSON.stringify(r.biliFirstCall));
 check('B站搜索拿到一条结果', r.biliItems === 1, String(r.biliItems));
 check('翻页后页码前进', r.biliPageAfterFirst === 2, String(r.biliPageAfterFirst));
