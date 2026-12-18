@@ -585,6 +585,7 @@ class BiliClient:
         cookie arrives in the ``Set-Cookie`` header and not in the body.
         """
         url = path if path.startswith("http") else BILI_API_BASE + path
+        self.last_transport_error = ""
         try:
             # 共享的 Session 只能一个线程用，见 __init__ 里的说明。
             with self._request_lock:
@@ -595,6 +596,7 @@ class BiliClient:
                     timeout=self._timeout,
                 )
         except Exception as exc:  # noqa: BLE001 - the UI must never see an exception
+            self.last_transport_error = str(exc) or type(exc).__name__
             log.warning("bilibili request failed: %s (%s)", path, exc)
             return None
 
@@ -800,21 +802,92 @@ class BiliClient:
         }
 
     def _get_live(self, path: str, params: dict[str, Any] | None = None) -> dict[str, Any] | None:
-        """GET on the live API host; returns the parsed envelope or None."""
+        """GET on the live API host; returns the parsed envelope or None.
+
+        On failure ``last_live_error`` keeps what actually went wrong (HTTP
+        status, transport message, non-JSON body) so the room dialog can show
+        the reason instead of a generic "cannot play".
+        """
         url = path if path.startswith("http") else BILI_LIVE_API_BASE + path
+        self.last_live_error = {}
         response = self._get_response(url, params, headers=self._live_headers())
         if response is None:
+            self.last_live_error = {
+                "stage": "network",
+                "path": path,
+                "message": getattr(self, "last_transport_error", "")
+                           or "无法连接 B 站直播接口",
+            }
             return None
         status = getattr(response, "status_code", 200)
         if status != 200:
+            self.last_live_error = {
+                "stage": "http",
+                "path": path,
+                "status": status,
+            }
             log.warning("bilibili live request %s answered HTTP %s", path, status)
             return None
         try:
             payload = response.json()
         except Exception as exc:  # noqa: BLE001
+            self.last_live_error = {
+                "stage": "parse",
+                "path": path,
+                "message": f"返回内容不是 JSON：{exc}",
+            }
             log.warning("bilibili live response %s is not JSON: %s", path, exc)
             return None
-        return payload if isinstance(payload, dict) else None
+        if not isinstance(payload, dict):
+            self.last_live_error = {
+                "stage": "parse",
+                "path": path,
+                "message": "返回的 JSON 不是对象",
+            }
+            return None
+        return payload
+
+    def _live_failure(self, headline: str,
+                      payload: dict[str, Any] | None = None,
+                      *,
+                      detail: dict[str, Any] | None = None,
+                      room: dict[str, Any] | None = None) -> dict[str, Any]:
+        """Build a user-visible live error with the upstream code/message."""
+        info: dict[str, Any] = dict(getattr(self, "last_live_error", {}) or {})
+        if isinstance(payload, dict):
+            code = payload.get("code")
+            text = payload.get("message") or payload.get("msg") or ""
+            if code is not None:
+                info["code"] = code
+            if text:
+                info["message"] = str(text)
+        if detail:
+            info.update(detail)
+        parts: list[str] = []
+        payload_has_message = (
+            isinstance(payload, dict)
+            and bool(payload.get("message") or payload.get("msg"))
+        )
+        if info.get("code") is not None:
+            parts.append(f"code={info['code']}")
+        if info.get("message"):
+            if payload_has_message:
+                parts.append(f"message={info['message']}")
+            else:
+                parts.append(str(info["message"]))
+        if info.get("status") is not None:
+            parts.append(f"HTTP {info['status']}")
+        if info.get("live_status") is not None:
+            parts.append(f"live_status={info['live_status']}")
+        suffix = ("：" + "，".join(parts)) if parts else ""
+        result: dict[str, Any] = {
+            "success": False,
+            "error": headline + suffix,
+            "detail": info,
+        }
+        if room is not None:
+            result["room"] = room
+        return result
 
     def search_live(self, keyword: str, page: int = 1,
                     page_size: int = 30) -> list[dict[str, Any]]:
@@ -823,6 +896,7 @@ class BiliClient:
         B站的直播间搜索挂在主站搜索接口上（``search_type=live_room``），
         不是直播站自己的域名；字段与视频不同，标题里同样带 ``<em>``。
         """
+        self.last_live_search_error = ""
         keyword = str(keyword or "").strip()
         if not keyword:
             return []
@@ -835,7 +909,15 @@ class BiliClient:
         }
         params = sign_params(params, self._ensure_mixin_key())
         payload = self._get("/x/web-interface/wbi/search/type", params)
-        if not payload or payload.get("code") != 0:
+        if not payload:
+            transport = getattr(self, "last_transport_error", "")
+            self.last_live_search_error = (
+                "直播搜索请求失败：" + (transport or "B 站搜索接口没有返回可解析的数据"))
+            return []
+        if payload.get("code") != 0:
+            self.last_live_search_error = (
+                f"直播搜索失败：code={payload.get('code')}，"
+                f"message={payload.get('message') or '无'}")
             return []
         data = payload.get("data") or {}
         result = data.get("result")
@@ -884,10 +966,13 @@ class BiliClient:
         except (TypeError, ValueError):
             rid = 0
         if rid <= 0:
-            return {"success": False, "error": "直播间编号不正确"}
+            return {"success": False, "error": "直播间编号不正确",
+                    "detail": {"stage": "input"}}
         info = self._get_live("/room/v1/Room/get_info", {"room_id": rid})
-        if not info or info.get("code") != 0:
-            return {"success": False, "error": "直播间不存在或暂时无法访问"}
+        if not info:
+            return self._live_failure("读取直播间信息失败")
+        if info.get("code") != 0:
+            return self._live_failure("读取直播间信息失败", info)
         data = info.get("data") or {}
         room_info = data if isinstance(data, dict) else {}
         # getInfoByRoom 在无登录下会回 -352 风控；get_info 公开可用。
@@ -903,8 +988,16 @@ class BiliClient:
             "url": f"https://live.bilibili.com/{rid}",
         }
         if live_status != 1:
-            return {"success": False, "error": "主播还没有开播",
-                    "room": room}
+            if live_status == 0:
+                headline = "主播当前没有开播"
+            elif live_status == 2:
+                headline = "直播间正在轮播，暂不支持观看"
+            else:
+                headline = "直播间当前不可观看（状态码未识别）"
+            return self._live_failure(
+                headline,
+                detail={"stage": "live_status", "live_status": live_status},
+                room=room)
 
         play = self._get_live("/xlive/web-room/v2/index/getRoomPlayInfo", {
             "room_id": rid,
@@ -917,9 +1010,14 @@ class BiliClient:
             "dolby": 5,
             "panorama": 1,
         })
-        if not play or play.get("code") != 0:
-            return {"success": False, "error": "读取直播播放地址失败",
-                    "room": room}
+        if not play:
+            return self._live_failure("读取直播播放地址失败",
+                                      detail={"stage": "playurl"},
+                                      room=room)
+        if play.get("code") != 0:
+            return self._live_failure("读取直播播放地址失败", play,
+                                      detail={"stage": "playurl"},
+                                      room=room)
         playurl = ((play.get("data") or {}).get("playurl_info") or {}).get("playurl")
         streams = playurl.get("stream") if isinstance(playurl, dict) else None
         found: list[dict[str, Any]] = []
@@ -964,8 +1062,11 @@ class BiliClient:
                                 "qn": current_qn,
                             })
         if not found:
-            return {"success": False, "error": "没有找到可播放的直播流",
-                    "room": room}
+            return self._live_failure(
+                "没有找到可播放的直播流",
+                play,
+                detail={"stage": "streams", "live_status": live_status},
+                room=room)
         # HLS 优先（网页 <video> 原生能放），同协议下原画优先。
         found.sort(key=lambda item: (
             0 if item["protocol"] == "http_hls" else 1,

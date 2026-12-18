@@ -637,7 +637,11 @@
     "watch_live": "Watch live",
     "live_loading": "Connecting to the live stream…",
     "live_playing": "Playing live",
-    "live_failed": "This live stream cannot be played right now"
+    "live_failed": "This live stream cannot be played right now",
+    "live_search_failed": "Failed to load live rooms: {message}",
+    "live_no_stream": "Bilibili returned no directly playable live URL",
+    "live_video_error": "The live video failed to play",
+    "live_play_error": "Could not start the live video"
   },
   "cache": {
     "audio": "Audio cache",

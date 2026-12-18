@@ -47,6 +47,7 @@ CHECKS = (
     ("check-combined-search.mjs", "the NetEase half of the combined search"),
     ("check-source-search.mjs", "the per-platform search and the new folder picker"),
     ("check-youtube-js.mjs", "the YouTube page and its local favorites"),
+    ("check-bili-live-errors.mjs", "live room error details in the UI"),
 )
 
 NODE = shutil.which("node")

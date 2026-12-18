@@ -8813,6 +8813,7 @@ const biliSection = {
         items: [],
         loading: false,
         error: '',
+        liveError: '',
         exhausted: true
     }
 };
@@ -10768,6 +10769,15 @@ function renderBiliSearchResults() {
         box.appendChild(buildStateBlock('list', t('bili.search_empty_title'),
             t('bili.search_empty_hint'), '', null));
     }
+    if (search.liveError) {
+        // 视频结果照常显示，另外把直播间这一路的原始错误摆出来。
+        const notice = document.createElement('div');
+        notice.className = 'page-hint bili-live-error';
+        notice.textContent = t('bili.live_search_failed', {
+            message: search.liveError,
+        });
+        box.appendChild(notice);
+    }
 }
 
 /**
@@ -10789,6 +10799,7 @@ async function runBiliSearch(more) {
         search.page = 1;
         search.items = [];
         search.error = '';
+        search.liveError = '';
         search.exhausted = false;
     }
     const orderBox = document.getElementById('bili-search-order');
@@ -10814,6 +10825,7 @@ async function runBiliSearch(more) {
         }
         const tracks = result.tracks || result.items || [];
         search.items = search.page === 1 ? tracks : search.items.concat(tracks);
+        search.liveError = result.live_error || '';
         // A short page is the last one; the route has no total.
         search.exhausted = tracks.length < 30;
         search.page += 1;
@@ -12626,6 +12638,33 @@ function closeBiliLive() {
     closeModal('bili-live-modal');
 }
 
+/** 直播出错时尽量把后端/播放器给的原因原样摆出来。 */
+function biliLiveErrorText(result) {
+    if (!result) return t('bili.live_failed');
+    if (result.error) return String(result.error);
+    const detail = result.detail || {};
+    if (detail.message) return t('bili.live_failed') + '：' + detail.message;
+    if (detail.blocked_hosts && detail.blocked_hosts.length) {
+        return t('bili.live_failed') + '：' + detail.blocked_hosts.join('，');
+    }
+    return t('bili.live_failed');
+}
+
+/** ``<video>`` 的 error 事件只有数字码，补上名字和浏览器给的说明。 */
+function biliLiveVideoErrorText(error) {
+    const code = error && error.code ? Number(error.code) : 0;
+    const names = {
+        1: 'MEDIA_ERR_ABORTED',
+        2: 'MEDIA_ERR_NETWORK',
+        3: 'MEDIA_ERR_DECODE',
+        4: 'MEDIA_ERR_SRC_NOT_SUPPORTED',
+    };
+    const parts = [];
+    if (code) parts.push(`code=${code}${names[code] ? ' ' + names[code] : ''}`);
+    if (error && error.message) parts.push(String(error.message));
+    return t('bili.live_video_error') + (parts.length ? '：' + parts.join('，') : '');
+}
+
 /**
  * Open a live room and play its HLS stream.
  *
@@ -12657,8 +12696,9 @@ async function playBiliLive(track) {
     try {
         const result = await state.api.get_bilibili_live_room(roomId);
         if (!result || !result.success) {
-            if (status) status.textContent = (result && result.error)
-                || t('bili.live_failed');
+            if (biliLive.roomId === roomId && status) {
+                status.textContent = biliLiveErrorText(result);
+            }
             return;
         }
         if (biliLive.roomId !== roomId) return;
@@ -12672,25 +12712,36 @@ async function playBiliLive(track) {
                 ? ' · ' + track.artists : '');
         }
         if (!stream || !stream.url) {
-            if (status) status.textContent = t('bili.live_failed');
+            if (status) status.textContent = t('bili.live_no_stream');
             return;
         }
         if (!video) {
-            if (status) status.textContent = t('bili.live_failed');
+            if (status) status.textContent = t('bili.live_video_error');
             return;
         }
         video.addEventListener('error', () => {
             if (biliLive.roomId === roomId && status) {
-                status.textContent = t('bili.live_failed');
+                status.textContent = biliLiveVideoErrorText(video.error);
             }
         }, {once: true});
         video.src = stream.url;
         video.load();
         if (status) status.textContent = t('bili.live_playing');
         const started = video.play();
-        if (started && typeof started.catch === 'function') started.catch(() => {});
+        if (started && typeof started.catch === 'function') {
+            started.catch((err) => {
+                if (biliLive.roomId === roomId && status) {
+                    const detail = (err && (err.message || err.name)) || '';
+                    status.textContent = t('bili.live_play_error')
+                        + (detail ? '：' + detail : '');
+                }
+            });
+        }
     } catch (err) {
-        if (status) status.textContent = t('bili.live_failed');
+        if (status) {
+            const detail = (err && (err.message || err.name)) || String(err);
+            status.textContent = t('bili.live_play_error') + '：' + detail;
+        }
     }
 }
 

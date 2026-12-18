@@ -116,7 +116,89 @@ def test_live_room_offline_says_so_without_play_request():
 
     assert result["success"] is False
     assert "没有开播" in result["error"]
+    assert "live_status=0" in result["error"]
+    assert result["detail"]["live_status"] == 0
     assert calls == ["/room/v1/Room/get_info"]
+
+
+def test_live_room_surfaces_room_api_code_and_message():
+    client = BiliClient()
+    client._get_live = lambda path, params=None: {
+        "code": -400, "message": "房间不存在或已被封禁",
+    }
+
+    result = client.live_room(123)
+
+    assert result["success"] is False
+    assert "读取直播间信息失败" in result["error"]
+    assert "code=-400" in result["error"]
+    assert "房间不存在或已被封禁" in result["error"]
+    assert result["detail"]["code"] == -400
+
+
+def test_live_room_surfaces_http_status_and_transport_message():
+    class Response:
+        status_code = 429
+
+    client = BiliClient()
+    client._get_response = lambda *args, **kwargs: Response()
+    throttled = client.live_room(123)
+    assert "HTTP 429" in throttled["error"]
+    assert throttled["detail"]["stage"] == "http"
+
+    def offline(*args, **kwargs):
+        client.last_transport_error = "Connection reset by peer"
+        return None
+
+    client._get_response = offline
+    failed = client.live_room(123)
+    assert failed["success"] is False
+    assert "Connection reset by peer" in failed["error"]
+
+
+def test_live_room_surfaces_playurl_api_error():
+    client = BiliClient()
+    calls = []
+
+    def fake_get_live(path, params=None):
+        calls.append(path)
+        if path == "/room/v1/Room/get_info":
+            return {"code": 0, "data": {
+                "room_id": 4110270, "title": "直播中", "live_status": 1,
+                "online": 10,
+            }}
+        return {"code": -352, "message": "风控校验失败"}
+
+    client._get_live = fake_get_live
+    result = client.live_room(4110270)
+
+    assert result["success"] is False
+    assert "读取直播播放地址失败" in result["error"]
+    assert "code=-352" in result["error"]
+    assert "风控校验失败" in result["error"]
+    assert result["room"]["title"] == "直播中"
+    assert calls[-1] == "/xlive/web-room/v2/index/getRoomPlayInfo"
+
+
+def test_live_room_without_streams_points_at_code_message_and_status():
+    client = BiliClient()
+
+    def fake_get_live(path, params=None):
+        if path == "/room/v1/Room/get_info":
+            return {"code": 0, "data": {
+                "room_id": 4110270, "title": "直播中", "live_status": 1,
+            }}
+        return {"code": 0, "message": "OK",
+                "data": {"playurl_info": {"playurl": {"stream": []}}}}
+
+    client._get_live = fake_get_live
+    result = client.live_room(4110270)
+
+    assert result["success"] is False
+    assert "没有找到可播放的直播流" in result["error"]
+    assert "code=0" in result["error"]
+    assert "message=OK" in result["error"]
+    assert "live_status=1" in result["error"]
 
 
 class FakeLiveMedia:
@@ -140,6 +222,40 @@ def test_bridge_live_room_proxies_streams():
     assert len(result["streams"]) == 2
     assert result["streams"][0]["url"].startswith("http://127.0.0.1:1/m/t/bl?u=")
     assert result["stream"]["url"] == result["streams"][0]["url"]
+
+
+def test_bridge_live_room_explains_whitelist_rejection():
+    class StrictMedia:
+        def url_for_live(self, url: str) -> None:
+            return None
+
+    client = BiliClient()
+    client.live_room = lambda room_id: {
+        "success": True, "room": {"room_id": room_id},
+        "streams": [{"url": "https://blocked.example/a.m3u8",
+                     "protocol": "http_hls"}],
+    }
+    bridge = BilibiliBridge(client=client, session=None, media=StrictMedia())
+
+    result = bridge.live_room(4110270)
+
+    assert result["success"] is False
+    assert "白名单" in result["error"]
+    assert "blocked.example" in result["error"]
+    assert result["detail"]["blocked_hosts"] == ["blocked.example"]
+
+
+def test_bridge_search_live_keeps_upstream_error_message():
+    client = BiliClient()
+    client.last_live_search_error = "直播搜索失败：code=-352，message=风控校验失败"
+    client.search_live = lambda *args, **kwargs: []
+    bridge = BilibiliBridge(client=client, session=None, media=FakeLiveMedia())
+
+    result = bridge.search_live("原神")
+
+    assert result["success"] is False
+    assert "code=-352" in result["error"]
+    assert "风控校验失败" in result["error"]
 
 
 def test_track_payload_keeps_live_rooms_apart_from_videos():

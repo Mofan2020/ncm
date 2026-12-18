@@ -2478,12 +2478,19 @@ class GuiBridge:
         if live:
             live_result = self.bilibili.search_live(keyword, page=page,
                                                     page_size=page_size)
-            live_items = live_result.get("items") or []
-            result["live_items"] = [
-                self._bilibili_track_payload(item) for item in live_items
-            ]
-            result["tracks"] = result["tracks"] + result["live_items"]
-            result["live_count"] = len(result["live_items"])
+            if not live_result.get("success"):
+                result["live_items"] = []
+                result["live_count"] = 0
+                result["live_error"] = (
+                    live_result.get("error")
+                    or "直播搜索失败（未返回具体原因）")
+            else:
+                live_items = live_result.get("items") or []
+                result["live_items"] = [
+                    self._bilibili_track_payload(item) for item in live_items
+                ]
+                result["tracks"] = result["tracks"] + result["live_items"]
+                result["live_count"] = len(result["live_items"])
         return result
 
     def get_bilibili_live_room(self, room_id: int | str = 0) -> dict[str, Any]:

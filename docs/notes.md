@@ -4381,3 +4381,27 @@ Bangumi 的规则源在客户端里显示「规则不能用：{detail}」（`ban
 - 还没做：Windows WebView2 不原生支持 HLS，直播暂只在 macOS WebKit 播放；如需
   Windows 支持要另加 HLS/MSE 播放库（第三方资源先问用户）。YouTube 真机播放需
   安装 v3.40.0 手动确认。
+
+## 2026-12-18 · 直播错误明细与 P2P 决定（v3.40.1）
+
+- B 站直播失败、被举报、风控的情况多，出错时界面要显示具体原因。`BiliClient._get_live`
+  把失败细节记进 `last_live_error`：HTTP 状态、网络异常文本（`_get_response` 记到
+  `last_transport_error`）、非 JSON/非对象响应、API 的 `code`/`message`；`_live_failure`
+  把这些拼成错误文案，`live_room` 返回 `error` 与 `detail`（含 code/message/live_status/stage），
+  同时保留 `room`。未开播/轮播给出 `live_status`；`getRoomPlayInfo` 无流时带 code、message
+  和 live_status；BilibiliBridge 若所有流都被本机代理白名单拒掉，报出被拒的 host 列表
+  并写入 `detail.blocked_hosts`。
+- 前端 `playBiliLive` 把 `result.error` 原样放到 `#bili-live-status`（该行允许换行），没有
+  error 时用 `detail.message`/`blocked_hosts` 补；`<video>` 的 error 事件显示
+  `code=... MEDIA_ERR_*` 与浏览器 message，`video.play()` 被拒也显示错误名与说明。
+  直播搜索失败时 `search_bilibili_tracks(live=True)` 返回 `live_error`，搜索页视频结果
+  照常显示，另起一行展示直播搜索错误。
+- 验证：`tests/test_bilibili_live.py` 补 API code/message、HTTP 429、网络异常、播放地址
+  接口错误、无流、代理白名单拒绝、直播搜索错误的用例；`scripts/check-bili-live-errors.mjs`
+  （已登记进 `tests/test_node_checks.py`）加载真实 app.js，验证后端详细错误、`<video>`
+  error 码与 `play()` 拒绝三种状态下状态栏的文字。
+- P2P 加速暂不做：官方 B 站网页播放器会参与 P2P/PCDN 上传（画质越高上传连接越多），
+  本项目只取 `getRoomPlayInfo` 返回的 HLS/FLV 直链，经本机 `/bl` 代理播放，不加载官方 JS、
+  不加载网页，也不引入 WebRTC/P2P 代码，因此不会向其他观众上传。后续若因 CDN 限速或房间
+  必须有 P2P 才能看而考虑加速，要先评估上行带宽占用和隐私，单独经用户同意再加，默认保持
+  不做。

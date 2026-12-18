@@ -637,7 +637,11 @@
     "watch_live": "看直播",
     "live_loading": "正在连接直播…",
     "live_playing": "正在播放直播",
-    "live_failed": "直播暂时无法播放"
+    "live_failed": "直播暂时无法播放",
+    "live_search_failed": "直播搜索结果获取失败：{message}",
+    "live_no_stream": "B 站没有返回可直接播放的直播地址",
+    "live_video_error": "直播画面播放失败",
+    "live_play_error": "无法开始播放直播画面"
   },
   "cache": {
     "audio": "音频缓存",

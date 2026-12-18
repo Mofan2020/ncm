@@ -23,6 +23,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Callable
 from typing import Any
+from urllib.parse import urlparse
 
 from src.core.bili_cache import BiliCache
 from src.core.bilibili import BILI_RID_NAMES, BILI_RIDS, BiliClient, qr_png_data_url
@@ -259,23 +260,27 @@ class BilibiliBridge:
 
     def search_live(self, keyword: str, page: int = 1,
                     page_size: int = 30) -> dict[str, Any]:
-        """Search Bilibili live rooms (read-only)."""
+        """Search Bilibili live rooms (read-only).
+
+        Failures keep the upstream code/message so the search page can show
+        why live rooms are missing; a plain empty result is still a success.
+        """
         word = str(keyword or "").strip()
         if not word:
             return {"success": False, "error_key": "player.search_empty",
                     "items": [], "count": 0}
         page_number = max(1, _as_int(page, 1))
         size = max(1, min(_as_int(page_size, 30), 50))
-        cache_key = f"{word}|{page_number}|{size}"
         try:
-            items, _cached = self._cache.remember(
-                "live_search", cache_key,
-                lambda: self._client.search_live(word, page=page_number,
-                                                  page_size=size),
-            )
+            items = self._client.search_live(word, page=page_number,
+                                             page_size=size)
         except Exception as exc:  # noqa: BLE001
             log.warning("bilibili live search failed: %s", exc)
-            items = []
+            return {"success": False, "error": f"直播搜索失败：{exc}",
+                    "items": [], "count": 0}
+        error = getattr(self._client, "last_live_search_error", "")
+        if error:
+            return {"success": False, "error": error, "items": [], "count": 0}
         return {"success": True, "keyword": word, "page": page_number,
                 "page_size": size, "items": items, "count": len(items)}
 
@@ -285,14 +290,17 @@ class BilibiliBridge:
             result = self._client.live_room(room_id)
         except Exception as exc:  # noqa: BLE001
             log.warning("bilibili live room failed: %s", exc)
-            return {"success": False, "error": "读取直播间失败",
-                    "message": str(exc)}
+            return {"success": False, "error": f"读取直播间失败：{exc}",
+                    "detail": {"stage": "exception", "message": str(exc)}}
         if not result.get("success"):
+            error = str(result.get("error") or "读取直播间失败")
             return {"success": False,
-                    "error": str(result.get("error") or "读取直播间失败"),
-                    "message": str(result.get("error") or ""),
+                    "error": error,
+                    "message": error,
+                    "detail": result.get("detail") or {},
                     "room": result.get("room") or {}}
         streams: list[dict[str, Any]] = []
+        blocked: list[str] = []
         for raw in result.get("streams") or []:
             if not isinstance(raw, dict):
                 continue
@@ -302,13 +310,28 @@ class BilibiliBridge:
             proxied = (self._media.url_for_live(origin)
                        if self._media is not None else origin)
             if not proxied:
+                host = ""
+                try:
+                    host = urlparse(origin).hostname or ""
+                except ValueError:
+                    host = ""
+                if host and host not in blocked:
+                    blocked.append(host)
                 continue
             entry = dict(raw)
             entry["url"] = proxied
             entry["origin_url"] = origin
             streams.append(entry)
         if not streams:
-            return {"success": False, "error": "没有找到可播放的直播流",
+            headline = "没有找到可播放的直播流"
+            detail: dict[str, Any] = {"stage": "proxy"}
+            if blocked:
+                headline = "B 站返回的直播流地址不在本机代理白名单内"
+                detail["blocked_hosts"] = blocked
+            return {"success": False,
+                    "error": (headline + "：" + "，".join(blocked)
+                              if blocked else headline),
+                    "detail": detail,
                     "room": result.get("room") or {}}
         return {"success": True, "room": result.get("room") or {},
                 "streams": streams, "stream": streams[0]}

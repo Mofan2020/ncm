@@ -4365,6 +4365,15 @@ overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
     background: rgba(244, 63, 94, 0.14);
 }
 
+/* 直播弹窗的状态行：错误可能很长，允许换行铺满整条栏。 */
+#bili-live-status {
+    flex: 1 1 100%;
+    line-height: 1.5;
+    overflow-wrap: anywhere;
+    white-space: normal;
+}
+.bili-live-error { color: var(--text-3); line-height: 1.5; overflow-wrap: anywhere; }
+
 /* 直播卡片：角标是「直播」，不是视频时长。 */
 .vc-dur.vc-live {
     background: #f43f5e;
