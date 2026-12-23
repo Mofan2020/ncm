@@ -1533,6 +1533,7 @@
             <button class="tab is-active" type="button" data-tab="qrcode"
                     data-i18n="login.qrcode_tab"></button>
             <button class="tab" type="button" data-tab="phone" data-i18n="login.phone_tab"></button>
+            <button class="tab" type="button" data-tab="web" data-i18n="login.web_tab"></button>
             <button class="tab" type="button" data-tab="register"
                     data-i18n="login.register_tab"></button>
             <button class="tab" type="button" data-tab="cookie" data-i18n="login.cookie_tab"></button>
@@ -1565,6 +1566,13 @@
             </label>
             <button id="btn-phone-login" class="btn btn-primary btn-block" type="button"
                     data-i18n="login.login_btn"></button>
+        </div>
+
+        <div class="tab-panel" data-panel="web">
+            <p class="muted" data-i18n="login.web_hint"></p>
+            <button id="btn-netease-web-login" class="btn btn-primary btn-block" type="button"
+                    data-i18n="login.web_open"></button>
+            <p id="netease-web-status" class="muted"></p>
         </div>
 
         <div class="tab-panel" data-panel="register">

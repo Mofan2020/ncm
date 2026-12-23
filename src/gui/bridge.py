@@ -48,6 +48,7 @@ from src.core.metacache import get_meta_cache
 from src.gui.bangumi_bridge import BangumiBridge
 from src.gui.bilibili_bridge import BilibiliBridge
 from src.gui.jjwxc_bridge import JjwxcBridge
+from src.gui.netease_web_login import NeteaseWebLogin
 from src.gui.pixiv_bridge import PixivBridge
 from src.gui.theme import effective_theme, normalize_theme, system_theme
 from src.gui.youtube_bridge import YouTubeBridge
@@ -190,6 +191,12 @@ class GuiBridge:
         # Pixiv：登录走一个真正的 pixiv 登录窗口（不抓密码），成人内容按
         # 设置过滤，缩略图走媒体服务器的 /pixiv 代理。
         self.pixiv = PixivBridge(media=self.media, on_event=self._call_js)
+        # 网易云的官方网页登录窗口：短信登录被风控挡住（-462 / 8821）时的退路，
+        # 登录在网易云自己的页面上完成，程序只等它的会话 cookie。
+        self.netease_web_login = NeteaseWebLogin(
+            self.login_manager,
+            on_event=lambda _name, payload: self._call_js("onNeteaseWebLoginState", payload),
+        )
         # YouTube：无账号、只读（搜索、评论）+ 本地收藏。不主动发请求。
         self.youtube = YouTubeBridge(media=self.media)
         # 晋江：不登录，只看公开免费内容。收藏/历史/进度/下载记录全在本地。
@@ -1157,13 +1164,36 @@ class GuiBridge:
             "throttled": bool(result.get("throttled")),
         }
 
+    def send_register_code(self, phone: str, ctcode: str = "86") -> dict[str, Any]:
+        """The registration tab's captcha (the plain route that flow uses)."""
+        result = self.login_manager.send_phone_code(phone, ctcode, purpose="register")
+        return {
+            "success": result["success"],
+            "error_key": result.get("error_key") or (None if result["success"]
+                                                     else "login.code_send_failed"),
+            "message": result.get("message", ""),
+            "throttled": bool(result.get("throttled")),
+        }
+
     def login_phone(self, phone: str, code: str, ctcode: str = "86") -> dict[str, Any]:
         result = self.login_manager.login_phone(phone, code, ctcode)
         return {
             "success": result["success"],
-            "error_key": None if result["success"] else "login.login_failed",
+            "error_key": (None if result["success"]
+                          else result.get("error_key") or "login.login_failed"),
             "message": result.get("message", ""),
         }
+
+    # --------------------------------------------- NetEase official web login
+    def netease_web_login_open(self) -> dict[str, Any]:
+        """打开网易云官方登录页（手机号、验证码、扫码都在那页上）。"""
+        return self.netease_web_login.login_open(webview=self._webview_module)
+
+    def netease_web_login_status(self) -> dict[str, Any]:
+        return self.netease_web_login.login_status()
+
+    def netease_web_login_cancel(self) -> dict[str, Any]:
+        return self.netease_web_login.login_cancel()
 
     def check_phone_registered(self, phone: str, ctcode: str = "86") -> dict[str, Any]:
         """Whether the number already has a NetEase account."""

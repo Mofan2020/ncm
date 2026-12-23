@@ -843,9 +843,17 @@
     "register_success": "Account created, you are signed in",
     "register_tab": "Sign up",
     "register_title": "Create a NetEase Music account",
+    "risk_blocked": "NetEase refused the SMS login (a security check is required). Use web login or QR login instead.",
     "send_code": "Send code",
     "session_expired": "Your session expired, please sign in again",
-    "subtitle": "Sign in to download private playlists and VIP tracks"
+    "subtitle": "Sign in to download private playlists and VIP tracks",
+    "web_cancelled": "The login window was closed before signing in",
+    "web_failed": "Could not open the login window",
+    "web_hint": "Sign in on NetEase's own login page with your phone number, code or QR code; you'll be returned here once it is done.",
+    "web_ok": "Signed in",
+    "web_open": "Open the NetEase login page",
+    "web_tab": "Web login",
+    "web_waiting": "Finish signing in in the login window…"
   },
   "lyrics": {
     "dual_line": "Dual-line Lyrics",

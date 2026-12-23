@@ -342,67 +342,221 @@ def test_a_profile_without_a_nickname_still_names_the_user(manager):
 
 
 # --------------------------------------------------------------------- SMS
+#
+# The SMS flow speaks mobile eapi on interface3.music.163.com (see
+# ``LoginManager.MOBILE_SMS_PATH``).  The tests stub ``requests.post`` itself
+# so the URL, headers and the signed body are all exercised, and nothing goes
+# to the real endpoint.
 
-def _sms(manager, payload, status_code=200):
-    manager._session = FakeSession([FakeResponse(payload, status_code=status_code)])
+
+class MobileResponse:
+    """What ``requests.post`` returns for a mobile eapi call."""
+
+    def __init__(self, payload, status_code=200, cookies=None):
+        self.status_code = status_code
+        if isinstance(payload, bytes | bytearray):
+            self.content = bytes(payload)
+        elif isinstance(payload, str):
+            self.content = payload.encode("utf-8")
+        else:
+            self.content = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        self.cookies = dict(cookies or {})
+
+
+def _patch_mobile_post(monkeypatch, responses):
+    """Replace ``requests.post`` for the login module; return the call log."""
+    calls = []
+    queue = list(responses)
+
+    def fake_post(url, **kwargs):
+        calls.append((url, kwargs))
+        if not queue:
+            raise AssertionError("unexpected extra mobile request")
+        return queue.pop(0)
+
+    monkeypatch.setattr("src.auth.login.requests.post", fake_post)
+    return calls
+
+
+def _sms(manager, monkeypatch, payload, status_code=200):
+    _patch_mobile_post(monkeypatch, [MobileResponse(payload, status_code=status_code)])
     return manager.send_phone_code("13800001111")
 
 
-def test_sms_success_requires_a_truthy_data_flag(manager):
-    assert _sms(manager, {"code": 200, "data": True})["success"] is True
-    assert _sms(manager, {"code": 200})["success"] is True          # no flag at all
-    assert _sms(manager, {"code": 200, "data": False})["success"] is False
+def test_sms_success_requires_a_truthy_data_flag(manager, monkeypatch):
+    assert _sms(manager, monkeypatch, {"code": 200, "data": True})["success"] is True
+    assert _sms(manager, monkeypatch, {"code": 200})["success"] is True          # no flag at all
+    assert _sms(manager, monkeypatch, {"code": 200, "data": False})["success"] is False
 
 
-def test_sms_throttling_is_reported_as_such(manager):
-    result = _sms(manager, {"code": 503, "message": "操作过于频繁，请稍后再试"})
+def test_sms_throttling_is_reported_as_such(manager, monkeypatch):
+    result = _sms(manager, monkeypatch, {"code": 503, "message": "操作过于频繁，请稍后再试"})
     assert result["success"] is False
     assert result["error_key"] == "login.code_too_frequent"
     assert result["throttled"] is True
     assert "频繁" in result["message"]
 
 
-def test_sms_throttling_is_detected_from_the_message_alone(manager):
-    result = _sms(manager, {"code": 200, "data": False, "msg": "发送太频繁了"})
+def test_sms_throttling_is_detected_from_the_message_alone(manager, monkeypatch):
+    result = _sms(manager, monkeypatch, {"code": 200, "data": False, "msg": "发送太频繁了"})
     assert result["error_key"] == "login.code_too_frequent"
     assert result["throttled"] is True
 
 
-def test_sms_is_never_retried(manager):
+def test_sms_is_never_retried(manager, monkeypatch):
     """Retrying is what turns NetEase's one-minute cooldown into a lockout."""
-    session = FakeSession([FakeResponse({"code": 503, "message": "操作过于频繁"})])
-    manager._session = session
+    calls = _patch_mobile_post(monkeypatch, [MobileResponse({"code": 503, "message": "操作过于频繁"})])
     manager.send_phone_code("13800001111")
-    assert len(session.calls) == 1
-    method, url, kwargs = session.calls[0]
-    assert method == "POST" and url == LoginManager.SMS_CODE_URL
-    assert kwargs["data"]["cellphone"] == "13800001111"
-    assert kwargs["data"]["ctcode"] == "86"
+    assert len(calls) == 1
 
 
-def test_sms_failure_keeps_the_server_message(manager):
-    result = _sms(manager, {"code": 400, "message": "手机号格式不正确"})
+def test_the_login_sms_request_claims_to_be_the_mobile_client(manager, monkeypatch):
+    """2026-12-23: the plain SMS login flow is refused with 8821 once the
+    captcha is right, so the request has to look like the mobile app."""
+    from src.auth.login import MOBILE_LOGIN_FIELDS
+    from src.core.crypto import sign_eapi
+
+    calls = _patch_mobile_post(monkeypatch, [MobileResponse({"code": 200, "data": True})])
+    manager.send_phone_code("13800001111")
+
+    url, kwargs = calls[0]
+    assert url == "https://interface3.music.163.com/eapi/api/sms/captcha/sent"
+    headers = kwargs["headers"]
+    assert headers["User-Agent"].startswith("neteasemusic/9.5.37")
+    assert headers["x-os"] == "iPhone OS"
+    assert headers["x-appver"] == "9.5.37"
+    assert headers["x-buildver"] == "7010"
+    assert "appver=9.5.37" in headers["Cookie"]
+    jar = manager._mobile_device_cookies()
+    assert headers["x-deviceid"] == jar["deviceId"]
+    expected = sign_eapi("/api/sms/captcha/sent", {
+        "ctcode": "86", "cellphone": "13800001111", "e_r": True,
+        **MOBILE_LOGIN_FIELDS, "header": {}, "deviceId": jar["deviceId"],
+    })
+    assert kwargs["data"]["params"] == expected
+
+
+def test_sms_failure_keeps_the_server_message(manager, monkeypatch):
+    result = _sms(manager, monkeypatch, {"code": 400, "message": "手机号格式不正确"})
     assert result["success"] is False
     assert result["error_key"] == "login.code_send_failed"
     assert result["message"] == "手机号格式不正确"
     assert result["throttled"] is False
 
 
-def test_sms_network_error_is_reported(manager):
-    class Boom(FakeSession):
-        def post(self, url, **kwargs):
-            raise RuntimeError("connection reset")
+def test_a_risk_blocked_sms_is_reported_as_such(manager, monkeypatch):
+    result = _sms(manager, monkeypatch, {"code": -462, "message": "需要安全验证"})
+    assert result["success"] is False
+    assert result["error_key"] == "login.risk_blocked"
+    assert result["throttled"] is False
 
-    manager._session = Boom([])
+
+def test_sms_network_error_is_reported(manager, monkeypatch):
+    def boom(url, **kwargs):
+        raise RuntimeError("connection reset")
+
+    monkeypatch.setattr("src.auth.login.requests.post", boom)
     result = manager.send_phone_code("13800001111")
     assert result["success"] is False
-    assert "connection reset" in result["message"]
+    assert result["error_key"] == "login.code_send_failed"
+
+
+# ------------------------------------------------------------ phone login
+
+def test_phone_login_uses_the_mobile_route_and_applies_the_session(manager, monkeypatch):
+    from src.auth.login import MOBILE_LOGIN_FIELDS
+    from src.core.crypto import sign_eapi
+
+    handled = []
+    monkeypatch.setattr(manager, "_handle_login_success", handled.append)
+    calls = _patch_mobile_post(monkeypatch, [MobileResponse(
+        {"code": 200, "cookie": "MUSIC_U=abc; __csrf=xyz"},
+        cookies={"MUSIC_U": "abc", "__csrf": "xyz", "os": "iPhone OS", "appver": "9.5.37"},
+    )])
+
+    result = manager.login_phone("13800001111", "1234")
+
+    assert result["success"] is True
+    url, kwargs = calls[0]
+    assert url == "https://interface3.music.163.com/eapi/api/login/cellphone"
+    jar = manager._mobile_device_cookies()
+    expected = sign_eapi("/api/login/cellphone", {
+        "type": "1", "https": "true", "phone": "13800001111", "countrycode": "86",
+        "captcha": "1234", "remember": "true", "rememberLogin": "true", "e_r": True,
+        **MOBILE_LOGIN_FIELDS, "header": {}, "deviceId": jar["deviceId"],
+    })
+    assert kwargs["data"]["params"] == expected
+    assert manager.get_cookies().get("MUSIC_U") == "abc"
+    assert manager.get_cookies().get("__csrf") == "xyz"
+    # The mobile identity cookies never enter the session jar.
+    assert "os" not in manager.get_cookies()
+    assert "appver" not in manager.get_cookies()
+    assert handled and "MUSIC_U=abc" in handled[0]
+
+
+def test_a_8821_phone_login_is_reported_as_risk_blocked(manager, monkeypatch):
+    _patch_mobile_post(monkeypatch, [MobileResponse(
+        {"code": 8821, "message": "请切换其他登录方式或升级新版本再试"})])
+    result = manager.login_phone("13800001111", "1234")
+    assert result["success"] is False
+    assert result["error_key"] == "login.risk_blocked"
+    assert "切换其他登录方式" in result["message"]
+    assert manager.status is LoginStatus.FAILED
+
+
+def test_a_462_phone_login_is_reported_as_risk_blocked(manager, monkeypatch):
+    _patch_mobile_post(monkeypatch, [MobileResponse(
+        {"code": -462, "data": {"blockText": "验证成功后，可进行下一步操作哦~"}})])
+    result = manager.login_phone("13800001111", "1234")
+    assert result["success"] is False
+    assert result["error_key"] == "login.risk_blocked"
+
+
+def test_a_wrong_phone_captcha_keeps_the_server_message(manager, monkeypatch):
+    _patch_mobile_post(monkeypatch, [MobileResponse({"code": 503, "message": "验证码错误"})])
+    result = manager.login_phone("13800001111", "000000")
+    assert result["success"] is False
+    assert result["error_key"] == "login.login_failed"
+    assert result["message"] == "验证码错误"
+
+
+def test_the_mobile_answer_can_be_encrypted():
+    """``e_r: true`` makes the server encrypt the body with the eapi key."""
+    import gzip
+
+    from src.core.aes import aes_ecb_encrypt
+    from src.core.crypto import EAPI_KEY
+
+    payload = {"code": 200, "data": True}
+    encrypted = aes_ecb_encrypt(gzip.compress(json.dumps(payload).encode()), EAPI_KEY)
+    assert LoginManager._decode_eapi_answer(encrypted) == payload
+    assert LoginManager._decode_eapi_answer(json.dumps(payload).encode()) == payload
+    assert LoginManager._decode_eapi_answer(b"") is None
+    assert LoginManager._decode_eapi_answer(b"junk") is None
+
+
+def test_the_mobile_device_cookies_survive_a_restart(isolated_home):
+    LoginManager._instance = None
+    first = LoginManager()
+    device_id = first._mobile_device_cookies()["deviceId"]
+    LoginManager._instance = None
+    second = LoginManager()
+    assert second._mobile_device_cookies()["deviceId"] == device_id
+    LoginManager._instance = None
+
+
+def test_the_server_issued_nmtid_is_kept(manager, monkeypatch):
+    _patch_mobile_post(monkeypatch, [MobileResponse(
+        {"code": 200, "data": True}, cookies={"NMTID": "00Oserver"})])
+    manager.send_phone_code("13800001111")
+    assert manager._mobile_device_cookies().get("NMTID") == "00Oserver"
+    assert manager.get_cookies().get("NMTID") is None
 
 
 # ------------------------------------------------------------ diagnostics
 
-def test_debug_log_masks_the_phone_number(manager):
-    _sms(manager, {"code": 200, "data": True})
+def test_debug_log_masks_the_phone_number(manager, monkeypatch):
+    _sms(manager, monkeypatch, {"code": 200, "data": True})
     log = (manager.config_path_for_debug()).read_text(encoding="utf-8")
     assert "138****11" in log
     assert "13800001111" not in log
@@ -411,7 +565,7 @@ def test_debug_log_masks_the_phone_number(manager):
 def test_debug_log_is_capped(manager, monkeypatch):
     monkeypatch.setattr(LoginManager, "DEBUG_LOG_MAX", 200)
     for _ in range(40):
-        _sms(manager, {"code": 200, "data": True})
+        _sms(manager, monkeypatch, {"code": 200, "data": True})
     assert manager.config_path_for_debug().stat().st_size <= 400
 
 
@@ -520,3 +674,42 @@ def test_no_qrcode_picture_when_the_key_request_is_refused(bridge, monkeypatch):
 
     assert result["success"] is False
     assert result["qr_code"] is None
+
+
+# ------------------------------------------------------- bridge: SMS / web login
+
+def test_bridge_passes_the_risk_error_key_of_a_failed_phone_login(bridge, monkeypatch):
+    monkeypatch.setattr(bridge.login_manager, "login_phone",
+                        lambda phone, code, ctcode="86": {
+                            "success": False, "message": "请切换其他登录方式或升级新版本再试",
+                            "error_key": "login.risk_blocked"})
+    result = bridge.login_phone("13800001111", "1234")
+    assert result["success"] is False
+    assert result["error_key"] == "login.risk_blocked"
+    assert "升级新版本" in result["message"]
+
+
+def test_bridge_send_register_code_uses_the_register_purpose(bridge, monkeypatch):
+    seen = {}
+
+    def fake_send(phone, ctcode="86", purpose="login"):
+        seen.update(phone=phone, ctcode=ctcode, purpose=purpose)
+        return {"success": True, "message": "sent", "error_key": None}
+
+    monkeypatch.setattr(bridge.login_manager, "send_phone_code", fake_send)
+    result = bridge.send_register_code("13800001111")
+    assert result["success"] is True
+    assert seen == {"phone": "13800001111", "ctcode": "86", "purpose": "register"}
+
+
+def test_bridge_exposes_the_official_web_login(bridge, monkeypatch):
+    state = {"state": "idle", "message": "", "logged_in": False}
+    monkeypatch.setattr(bridge.netease_web_login, "login_open",
+                        lambda webview=None: {"success": True, "state": "waiting", "message": ""})
+    monkeypatch.setattr(bridge.netease_web_login, "login_status", lambda: dict(state))
+    monkeypatch.setattr(bridge.netease_web_login, "login_cancel",
+                        lambda: {"state": "cancelled", "message": "", "logged_in": False})
+
+    assert bridge.netease_web_login_open()["state"] == "waiting"
+    assert bridge.netease_web_login_status()["state"] == "idle"
+    assert bridge.netease_web_login_cancel()["state"] == "cancelled"

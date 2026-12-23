@@ -123,8 +123,9 @@ without that check the loopback server would be an open proxy.
 | Lyrics | eapi `/api/song/lyric` | `id`/`lv=-1`/`kv=-1`/`tv=-1`; `/v1` answers 400, the legacy GET route is dead |
 | Account state | `/api/w/nuser/account/get` | anonymous ⇒ `account: null` ⇒ "not signed in" |
 | QR login | `/api/login/qrcode/unikey` + `/api/login/qrcode/client/login` | `type=1` |
-| SMS code | `/api/sms/captcha/sent` | parameter is **`cellphone`**, not `phone` |
-| Phone login | `/api/w/login/cellphone` | `phone` + `captcha` (+ `ctcode`) |
+| SMS code (login) | `/eapi/api/sms/captcha/sent` on `interface3.music.163.com` | mobile identity (`e_r: true`, RN fields, device cookies); the plain `/api/sms/captcha/sent` (parameter **`cellphone`**, not `phone`) is what the register flow uses |
+| Phone login | `/eapi/api/login/cellphone` on `interface3.music.163.com` | mobile identity; the old `/api/w/login/cellphone` answers `8821 请切换其他登录方式或升级新版本再试` even with a right captcha, or `-462` when it wants the security check first |
+| Web login | `https://music.163.com/#/login` in a separate window | fallback when SMS login is blocked: harvest `MUSIC_U` out of the webview cookie store and hand it to `LoginManager.adopt_web_cookie` |
 | Logout | `/api/logout` | |
 | Search | eapi `/api/cloudsearch/pc` | `s` / `type=1` / `limit` / `offset` |
 | Account playlists | eapi `/api/user/playlist` | `uid` + `limit`/`offset`, `more` for paging |

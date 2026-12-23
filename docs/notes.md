@@ -4405,3 +4405,33 @@ Bangumi 的规则源在客户端里显示「规则不能用：{detail}」（`ban
   不加载网页，也不引入 WebRTC/P2P 代码，因此不会向其他观众上传。后续若因 CDN 限速或房间
   必须有 P2P 才能看而考虑加速，要先评估上行带宽占用和隐私，单独经用户同意再加，默认保持
   不做。
+
+## 2026-12-23 · 手机验证码登录 8821 与官方网页登录（v3.40.2）
+
+- 症状：手机验证码登录填对验证码后界面报「登录失败: 请切换其他登录方式或升级新版本再试」，
+  服务端码 8821。`login-debug.log` 里短信发送 `code=200 data=True` 照常成功，之后没有登录
+  成功记录；此前四次成功的记录在 2026-11-12 到 12-13 之间。
+- 根因：验证码登录走旧的网页路由 `/api/w/login/cellphone`（weapi 形状）。2026-12-23 用同一
+  份参数打这个路由：验证码不对回 `503 验证码错误`，验证码正确才回 `8821`。同一时段手机端
+  eapi 形状（`interface3.music.163.com`，iOS 9.5.37 / iOS 18.7.2 / build 7010，`e_r: true`，
+  RN 登录字段）错验证码回 `503`，不出现 8821。8821 的语义是「这个客户端身份不再被登录路由
+  接受」，不是验证码的问题。参考：api-enhanced PR #201 与 Fika 的 `mobile_login_data()`。
+- 改动：
+  - `LoginManager.send_phone_code(purpose="login")` 与 `login_phone` 改走手机端 eapi：
+    `/eapi/api/sms/captcha/sent`、`/eapi/api/login/cellphone`，带设备 cookie（`_ntes_nuid`、
+    `deviceId`、`WNMCID` 等，存在 `auth.device_cookies` 里跨启动复用）以及 `x-aeapi`、
+    `x-os`、`x-appver` 等头。响应先按 JSON 解，再按 AES-ECB（eapi 密钥）解，支持 gzip。
+    设备 cookie 与身份 cookie 不进会话 jar、不导出（沿用 2026-10-24 的 524 教训）。
+    `purpose="register"` 仍用注册流程验证过的 `/api/sms/captcha/sent`。
+  - 8821 与 -462 归为 `login.risk_blocked`：界面提示改用「网页登录」或「二维码登录」，
+    不重试（重复请求会延长风控冷却）。
+  - 新增「网页登录」：`src/gui/netease_web_login.py` 在独立窗口打开
+    `https://music.163.com/#/login`，轮询 webview 的 cookie store 等 `MUSIC_U`，交给
+    `LoginManager.adopt_web_cookie` 校验保存；窗口不注入 js_api。cookie 解析提到
+    `src/core/webview_cookies.py`，与 Pixiv 登录窗口共用。
+- 未验证：手机端 eapi 发短信、登录在本机探针上拿到 `-462`（`verifyType 40`，
+  `verifyUrl https://st.music.163.com/encrypt-pages`），即网易云会要求先完成安全验证。
+  真实验证码登录没有实测（不能拿真实手机号探测），需要手动确认；若仍 -462，用网页登录。
+- 测试：`tests/test_login.py`（手机端请求形状与签名、8821/-462 映射、响应解密、设备 cookie
+  跨启动、注册仍走旧路由）、`tests/test_netease_web_login.py`（SimpleCookie 解析、登完自动
+  关窗、手动关窗也算登录、取消、复用窗口）。

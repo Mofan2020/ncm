@@ -9,10 +9,13 @@ Flow notes (verified live on 2026-09-30 -- see ``docs/notes.md``):
   ``802 = scanned, waiting for confirmation``, ``803 = authorised``.  (An
   earlier revision of this project had them shifted by one, which made QR login
   impossible.)
-* The SMS endpoint takes **``cellphone``** (not ``phone``) and phone login goes
-  through ``/api/w/login/cellphone``; ``/api/login/cellphone`` answers
-  ``401 无权限访问. ENC`` (it wants an encrypted payload we no longer have a
-  working channel for) and ``/api/sent/verificationcode`` no longer exists.
+* The SMS endpoint takes **``cellphone``** (not ``phone``).  Phone **login**
+  now has to use the mobile client's shape: mobile eapi on
+  ``interface3.music.163.com`` with the iOS RN login fields (see
+  :data:`MOBILE_API_HOST`).  The old plain ``/api/w/login/cellphone`` is
+  answered with ``8821 请切换其他登录方式或升级新版本再试`` once the captcha
+  is *right* (verified 2026-12-23) -- a wrong captcha still gets
+  ``503 验证码错误``, so the refusal only showed up on the last step.
 * ``/api/login/status`` no longer exists either -- the current user is read from
   ``/api/w/nuser/account/get``.
 * Account registration (verified live on 2026-10-22): the SMS captcha endpoint
@@ -29,8 +32,13 @@ Flow notes (verified live on 2026-09-30 -- see ``docs/notes.md``):
 """
 from __future__ import annotations
 
+import gzip
 import hashlib
+import json
 import logging
+import os
+import secrets
+import string
 import threading
 import time
 import uuid
@@ -103,6 +111,40 @@ _QR_CHANNELS = ("api", "eapi")
 _THROTTLE_CODES = (429, 503, 509)
 _THROTTLE_WORDS = ("频繁", "过快", "稍后", "too often", "too many", "frequent")
 
+#: Risk-control answers: ``-462`` wants an interactive security check,
+#: ``8821`` is the "switch to another login method / upgrade your client"
+#: branch.  Neither is fixed by retrying.
+_RISK_CODES = (-462, 8821)
+
+#: The SMS **login** flow has to claim to be the mobile app (measured
+#: 2026-12-23).  The shape comes from the current mobile client (the same one
+#: api-enhanced PR #201 and the Fika client speak): mobile eapi on
+#: ``interface3``, the iOS RN login fields, device headers, and an empty
+#: encrypted ``header`` block.
+MOBILE_API_HOST = "https://interface3.music.163.com"
+MOBILE_APPVER = "9.5.37"
+MOBILE_OSVER = "18.7.2"
+MOBILE_BUILDVER = "7010"
+MOBILE_USER_AGENT = (
+    f"neteasemusic/{MOBILE_APPVER} (iPhone; iOS {MOBILE_OSVER}; Scale/3.00)"
+)
+
+#: Fields the RN login page adds to both SMS requests.
+MOBILE_LOGIN_FIELDS: dict[str, Any] = {
+    "os": "iOS",
+    "fromPage": "RN",
+    "rnBundleVersion": "0.0.5",
+    "rnBundleName": "new-rn-login",
+    "verifyId": 1,
+}
+
+#: Device-cookie names that belong to the mobile identity (kept across
+#: requests; never put into the session jar -- see ``CLIENT_COOKIES``).
+_MOBILE_DEVICE_COOKIES = (
+    "_ntes_nuid", "_ntes_nnid", "WNMCID", "WEVNSM", "deviceId", "sDeviceId",
+    "NMTID",
+)
+
 
 class LoginManager:
     """Manages authentication with NetEase Cloud Music (singleton)."""
@@ -136,8 +178,14 @@ class LoginManager:
     #: * ``interfacepc.music.163.com`` -- the host the PC client talks to.
     QR_TYPE = 3
     QR_HOST = "https://interfacepc.music.163.com"
+    #: Plain SMS route, still used by the **registration** flow (verified
+    #: 2026-10-22 with that shape).  The login flow goes through mobile eapi.
     SMS_CODE_URL = f"{BASE_URL}/api/sms/captcha/sent"
+    #: The retired plain login route.  Kept only as a historical reference --
+    #: a correct captcha is answered with 8821 since 2026-12.
     PHONE_LOGIN_URL = f"{BASE_URL}/api/w/login/cellphone"
+    MOBILE_SMS_PATH = "/api/sms/captcha/sent"
+    MOBILE_LOGIN_PATH = "/api/login/cellphone"
     LOGOUT_URL = f"{BASE_URL}/api/logout"
     ACCOUNT_URL = f"{BASE_URL}/api/w/nuser/account/get"
     #: Signed routes (verified live 2026-10-22).  The plain ``/api/*`` variants
@@ -182,6 +230,12 @@ class LoginManager:
     #: cookie is minted from the account, not from the identity cookies.
     CLIENT_COOKIES: dict[str, str] = {}
 
+    #: Identity cookies never go into the session jar (the like endpoint
+    #: refuses tracks when they are present) and are never exported.
+    _SESSION_EXCLUDED_COOKIES = (
+        "os", "osver", "appver", "buildver", "channel", "deviceId", "sDeviceId",
+    )
+
     #: Cap for ``login-debug.log`` before it is rotated away.
     DEBUG_LOG_MAX = 256 * 1024
 
@@ -224,6 +278,7 @@ class LoginManager:
         self._status_checked_at = 0.0
         self._last_qr_code: int | None = None
         self._last_qr_message = ""
+        self._mobile_jar: dict[str, str] = {}
         self.logger = logging.getLogger("ncm.login")
 
         self._session = requests.Session()
@@ -304,7 +359,7 @@ class LoginManager:
     def _cookie_string(self) -> str:
         """The session cookies, without the identity cookies."""
         return "; ".join(f"{k}={v}" for k, v in self._session.cookies.get_dict().items()
-                         if k not in ("os", "appver", "channel"))
+                         if k not in self._SESSION_EXCLUDED_COOKIES)
 
     def apply_cookie_string(self, cookie_str: str) -> None:
         """Merge a cookie header into the session.
@@ -314,7 +369,7 @@ class LoginManager:
         endpoint refuse to add tracks (see :attr:`CLIENT_COOKIES`).
         """
         for key, value in self.parse_cookie_string(cookie_str).items():
-            if key in ("os", "appver", "channel"):
+            if key in self._SESSION_EXCLUDED_COOKIES:
                 continue
             self._session.cookies.set(key, value, domain=".music.163.com")
 
@@ -796,17 +851,212 @@ class LoginManager:
             self._set_status(LoginStatus.IDLE)
 
     # ------------------------------------------------------- SMS / phone login
-    def send_phone_code(self, phone: str, ctcode: str = "86") -> dict[str, Any]:
+    def _mobile_device_cookies(self) -> dict[str, str]:
+        """The mobile client's device cookies, one set per install.
+
+        A fresh device id on every request is itself a risk signal, and the
+        server binds a solved security check to the device that solved it, so
+        the jar is persisted under ``auth.device_cookies``.
+        """
+        if self._mobile_jar:
+            return self._mobile_jar
+        saved: dict[str, str] = {}
+        try:
+            raw = get_settings().auth.device_cookies or {}
+            if isinstance(raw, dict):
+                saved = {str(key): str(value) for key, value in raw.items() if value}
+        except Exception:  # noqa: BLE001 - settings may still be loading
+            saved = {}
+        jar = dict(saved)
+        if not jar.get("_ntes_nuid"):
+            jar["_ntes_nuid"] = uuid.uuid4().hex
+        if not jar.get("_ntes_nnid"):
+            jar["_ntes_nnid"] = f"{jar['_ntes_nuid']},{int(time.time() * 1000)}"
+        if not jar.get("WNMCID"):
+            prefix = "".join(secrets.choice(string.ascii_lowercase) for _ in range(6))
+            jar["WNMCID"] = f"{prefix}.{int(time.time() * 1000)}.01.0"
+        jar.setdefault("WEVNSM", "1.0.0")
+        if not jar.get("deviceId"):
+            jar["deviceId"] = os.urandom(26).hex().upper()
+        jar["os"] = "iPhone OS"
+        jar["osver"] = MOBILE_OSVER
+        jar["appver"] = MOBILE_APPVER
+        jar["buildver"] = MOBILE_BUILDVER
+        jar["channel"] = "distribution"
+        self._mobile_jar = jar
+        self._save_mobile_device_cookies()
+        return jar
+
+    def _save_mobile_device_cookies(self) -> None:
+        try:
+            get_settings().update_auth(device_cookies=dict(self._mobile_jar))
+        except Exception as exc:  # noqa: BLE001 - a failed save must not stop a login
+            self.logger.debug("cannot persist the login device cookies: %s", exc)
+
+    @staticmethod
+    def _decode_eapi_answer(raw: bytes) -> dict[str, Any] | None:
+        """Decode a mobile eapi answer: JSON, gzip, or AES-ECB encrypted.
+
+        The mobile flow sends ``e_r: true``, so the body arrives encrypted
+        with the eapi key and may be gzipped before or after encryption.
+        """
+        if not raw:
+            return None
+        from src.core.aes import aes_ecb_decrypt
+        from src.core.crypto import EAPI_KEY
+
+        body = raw
+        if body[:2] == b"\x1f\x8b":
+            try:
+                body = gzip.decompress(body)
+            except Exception:  # noqa: BLE001 - fall through to the encrypted path
+                body = raw
+        try:
+            data = json.loads(body.decode("utf-8"))
+            return data if isinstance(data, dict) else None
+        except (UnicodeDecodeError, ValueError):
+            pass
+        try:
+            plain = aes_ecb_decrypt(raw, EAPI_KEY)
+        except Exception:  # noqa: BLE001 - not an encrypted body
+            return None
+        if plain[:2] == b"\x1f\x8b":
+            try:
+                plain = gzip.decompress(plain)
+            except Exception:  # noqa: BLE001
+                return None
+        try:
+            data = json.loads(plain.decode("utf-8"))
+        except (UnicodeDecodeError, ValueError):
+            return None
+        return data if isinstance(data, dict) else None
+
+    @staticmethod
+    def _response_cookie_dict(resp: Any, answer: dict[str, Any]) -> dict[str, str]:
+        """Cookies from the ``Set-Cookie`` headers and the JSON ``cookie`` field."""
+        found: dict[str, str] = {}
+        jar = getattr(resp, "cookies", None)
+        if jar is not None:
+            try:
+                for name, value in jar.items():
+                    if name and value:
+                        found[str(name)] = str(value)
+            except Exception:  # noqa: BLE001 - stub responses may not be a jar
+                pass
+        raw = answer.get("cookie") or answer.get("cookies")
+        if isinstance(raw, str):
+            found.update(LoginManager.parse_cookie_string(raw))
+        elif isinstance(raw, dict):
+            found.update({str(k): str(v) for k, v in raw.items() if v})
+        return found
+
+    def _absorb_device_cookies(self, cookies: dict[str, str]) -> None:
+        """Keep the device cookies the server issued (``NMTID`` and friends)."""
+        jar = self._mobile_device_cookies()
+        changed = False
+        for name in _MOBILE_DEVICE_COOKIES:
+            value = cookies.get(name)
+            if value and jar.get(name) != value:
+                jar[name] = value
+                changed = True
+        if changed:
+            self._save_mobile_device_cookies()
+
+    def _post_mobile_eapi(self, path: str,
+                          data: dict[str, Any]) -> tuple[dict[str, Any] | None, dict[str, str]]:
+        """POST one signed request as the mobile client.
+
+        Returns ``(answer, cookies)``; ``answer`` is ``None`` when the
+        transport failed or the body could not be decoded.
+        """
+        # Imported here on purpose: ``src.core`` imports ``src.auth``, so a
+        # module-level import would create an import cycle (see
+        # tests/test_imports.py).
+        from src.core.crypto import sign_eapi
+
+        jar = self._mobile_device_cookies()
+        payload = dict(data)
+        payload["header"] = {}
+        payload["deviceId"] = jar["deviceId"]
+        body = {"params": sign_eapi(path, payload)}
+        headers = {
+            "User-Agent": MOBILE_USER_AGENT,
+            "Referer": "https://music.163.com/",
+            "Content-Type": "application/x-www-form-urlencoded",
+            "x-aeapi": "true",
+            "x-os": "iPhone OS",
+            "x-osver": MOBILE_OSVER,
+            "x-appver": MOBILE_APPVER,
+            "x-buildver": MOBILE_BUILDVER,
+            "x-deviceid": jar["deviceId"],
+            "x-sdeviceid": jar.get("sDeviceId", ""),
+            "Cookie": "; ".join(f"{key}={value}" for key, value in jar.items()),
+        }
+        try:
+            resp = requests.post(f"{MOBILE_API_HOST}/eapi{path}", data=body,
+                                 headers=headers, timeout=(5, 15))
+        except Exception as exc:
+            self._debug_log(f"mobile eapi {path}: request failed: {exc}")
+            return None, {}
+        answer = self._decode_eapi_answer(getattr(resp, "content", b"") or b"")
+        if answer is None:
+            self._debug_log(f"mobile eapi {path}: HTTP {resp.status_code} undecodable body")
+            return None, {}
+        cookies = self._response_cookie_dict(resp, answer)
+        self._absorb_device_cookies(cookies)
+        return answer, cookies
+
+    def send_phone_code(self, phone: str, ctcode: str = "86",
+                        purpose: str = "login") -> dict[str, Any]:
         """Request an SMS captcha.
 
         Returns ``{'success', 'message', 'error_key', 'throttled'}``.
 
-        Measurements (2026-09-30): the endpoint acks *anything* -- a bogus number
-        also gets ``{"code":200,"data":true}`` -- so the ``data`` flag is what
-        decides whether the request was accepted, and a throttle answer carries
-        code 429/503 or a "频繁" style message.  Throttle answers are **never
-        retried**: each extra request extends NetEase's cooldown for the number.
+        ``purpose="login"`` (the default) uses the mobile client's signed
+        route, which is the only one the login flow accepts now.
+        ``purpose="register"`` keeps the plain route the registration flow was
+        verified with.
+
+        The endpoint acks *anything* -- a bogus number also gets
+        ``{"code":200,"data":true}`` -- so the ``data`` flag decides whether
+        the request was accepted.  Throttle answers are **never retried**:
+        each extra request extends NetEase's cooldown for the number.
         """
+        if purpose == "register":
+            return self._send_register_code(phone, ctcode)
+
+        masked = self._mask_phone(phone)
+        answer, _cookies = self._post_mobile_eapi(
+            self.MOBILE_SMS_PATH,
+            {"ctcode": ctcode, "cellphone": phone, "e_r": True, **MOBILE_LOGIN_FIELDS},
+        )
+        if answer is None:
+            self._debug_log(f"sms {masked}: mobile request failed")
+            return {"success": False, "message": "network",
+                    "error_key": "login.code_send_failed"}
+
+        code = answer.get("code")
+        message = str(answer.get("message") or answer.get("msg") or "")
+        accepted = answer.get("data")
+        self._debug_log(f"sms {masked}: code={code} data={accepted!r} msg={message!r}")
+
+        if code == 200 and accepted is not False:
+            return {"success": True, "message": "sent", "error_key": None}
+
+        if code in _RISK_CODES:
+            return {"success": False, "message": message or f"code {code}",
+                    "error_key": "login.risk_blocked", "throttled": False}
+
+        throttled = code in _THROTTLE_CODES or any(word in message for word in _THROTTLE_WORDS)
+        return {
+            "success": False,
+            "message": message or f"code {code}",
+            "error_key": "login.code_too_frequent" if throttled else "login.code_send_failed",
+            "throttled": throttled,
+        }
+
+    def _send_register_code(self, phone: str, ctcode: str) -> dict[str, Any]:
+        """The plain SMS route the registration flow was verified with."""
         masked = self._mask_phone(phone)
         try:
             resp = self._session.post(
@@ -838,31 +1088,44 @@ class LoginManager:
         }
 
     def login_phone(self, phone: str, code: str, ctcode: str = "86") -> dict[str, Any]:
-        """Log in with a phone number + SMS captcha."""
+        """Log in with a phone number + SMS captcha (mobile client shape)."""
         self._set_status(LoginStatus.LOGGING_IN)
-        try:
-            resp = self._session.post(
-                self.PHONE_LOGIN_URL,
-                data={
-                    "phone": phone,
-                    "countrycode": ctcode,
-                    "captcha": code,
-                    "rememberLogin": "true",
-                },
-                timeout=(5, 15),
-            )
-            data = resp.json()
-        except Exception as exc:
-            self._fail(str(exc))
-            return {"success": False, "message": str(exc)}
+        masked = self._mask_phone(phone)
+        answer, cookies = self._post_mobile_eapi(
+            self.MOBILE_LOGIN_PATH,
+            {
+                "type": "1",
+                "https": "true",
+                "phone": phone,
+                "countrycode": ctcode,
+                "captcha": code,
+                "remember": "true",
+                "rememberLogin": "true",
+                "e_r": True,
+                **MOBILE_LOGIN_FIELDS,
+            },
+        )
+        if answer is None:
+            self._debug_log(f"login phone {masked}: request failed")
+            self._fail("network")
+            return {"success": False, "message": "network",
+                    "error_key": "login.login_failed"}
 
-        if data.get("code") == 200:
-            self._handle_login_success(self._cookie_string())
+        answer_code = answer.get("code")
+        if answer_code == 200:
+            session_cookie = "; ".join(f"{key}={value}" for key, value in cookies.items())
+            self.apply_cookie_string(session_cookie)
+            self._debug_log(f"login phone {masked}: code=200 "
+                            f"cookie={'yes' if session_cookie else 'no'}")
+            self._handle_login_success(session_cookie or self._cookie_string())
             return {"success": True, "message": "ok"}
 
-        message = data.get("message") or data.get("msg") or f"code {data.get('code')}"
+        message = str(answer.get("message") or answer.get("msg") or "") or f"code {answer_code}"
+        risk = answer_code in _RISK_CODES
+        self._debug_log(f"login phone {masked}: code={answer_code} msg={message!r}")
         self._fail(message)
-        return {"success": False, "message": message}
+        return {"success": False, "message": message,
+                "error_key": "login.risk_blocked" if risk else "login.login_failed"}
 
     # ------------------------------------------------------ account register
     def _post_eapi(self, path: str, payload: dict[str, Any]) -> dict[str, Any] | None:
@@ -1011,6 +1274,25 @@ class LoginManager:
 
         self._fail("cookie_invalid")
         return {"success": False, "message": "cookie_invalid"}
+
+    def adopt_web_cookie(self, cookie_str: str) -> bool:
+        """装进一份从官方登录网页取到的 cookie 并校验。
+
+        网页上的登录态刚出现时，账号接口不一定马上认账：校验失败时安静地
+        返回 ``False``，让网页登录窗口的监视线程下一拍再试，不发
+        ``login_failed``（窗口里用户还在登，主界面不该弹「登录失败」）。
+        校验通过后走与其它登录方式相同的成功流程（校验、保存、发事件）。
+        """
+        if not cookie_str:
+            return False
+        self._set_status(LoginStatus.LOGGING_IN)
+        self.apply_cookie_string(cookie_str)
+        ok, account, profile = self._fetch_account()
+        if not ok:
+            return False
+        self._set_user_from_account(account, profile)
+        self._handle_login_success(self._cookie_string())
+        return True
 
     def _handle_login_success(self, cookie_str: str) -> None:
         """Verify the fresh session, retrying briefly before giving up.

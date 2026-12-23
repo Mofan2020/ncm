@@ -32,6 +32,7 @@ const state = {
     total: 0,
     phoneTimer: null,
     registerTimer: null,
+    neteaseWebTimer: null,
     confirmResolve: null,
 };
 
@@ -2502,6 +2503,9 @@ async function sendPhoneCode() {
     } else if (result.throttled || result.error_key === 'login.code_too_frequent') {
         showToast('error', t('login.code_too_frequent', { message: result.message || '' }), 9000);
         startCountdown(180);
+    } else if (result.error_key === 'login.risk_blocked') {
+        showToast('error', t('login.risk_blocked'), 9000);
+        startCountdown(60);
     } else {
         showToast('error', t('login.code_send_failed', { message: result.message || '' }));
         startCountdown(60);
@@ -2538,7 +2542,71 @@ async function doPhoneLogin() {
     }
     const result = await state.api.login_phone(phone, code);
     if (!result.success) {
+        if (result.error_key === 'login.risk_blocked') {
+            showToast('error', t('login.risk_blocked'), 9000);
+            return;
+        }
         showToast('error', result.message ? `${t('login.login_failed')}: ${result.message}` : t('login.login_failed'));
+    }
+}
+
+/* ------------------------------------------------------------ web login */
+
+function setWebLoginStatus(message) {
+    const el = document.getElementById('netease-web-status');
+    if (el) el.textContent = message || '';
+}
+
+async function openNeteaseWebLogin() {
+    const result = await state.api.netease_web_login_open();
+    if (!result || !result.success) {
+        setWebLoginStatus((result && result.message) || t('login.web_failed'));
+        return;
+    }
+    setWebLoginStatus(t('login.web_waiting'));
+    startNeteaseWebLoginPolling();
+}
+
+function startNeteaseWebLoginPolling() {
+    if (state.neteaseWebTimer) return;
+    const tick = async () => {
+        let info;
+        try {
+            info = await state.api.netease_web_login_status();
+        } catch (err) {
+            return;
+        }
+        if (!info) return;
+        if (info.state === 'ok') {
+            stopNeteaseWebLoginPolling();
+            setWebLoginStatus(t('login.web_ok'));
+        } else if (info.state === 'failed' || info.state === 'cancelled') {
+            stopNeteaseWebLoginPolling();
+            setWebLoginStatus(info.message || t('login.web_cancelled'));
+        }
+    };
+    state.neteaseWebTimer = setInterval(tick, 1200);
+}
+
+function stopNeteaseWebLoginPolling() {
+    if (state.neteaseWebTimer) {
+        clearInterval(state.neteaseWebTimer);
+        state.neteaseWebTimer = null;
+    }
+}
+
+/** The backend pushes the web-login window state (see NeteaseWebLogin). */
+function onNeteaseWebLoginState(payload) {
+    if (!payload) return;
+    if (payload.state === 'ok') {
+        stopNeteaseWebLoginPolling();
+        setWebLoginStatus(t('login.web_ok'));
+    } else if (payload.state === 'failed' || payload.state === 'cancelled') {
+        stopNeteaseWebLoginPolling();
+        setWebLoginStatus(payload.message || t('login.web_cancelled'));
+    } else if (payload.state === 'waiting') {
+        startNeteaseWebLoginPolling();
+        setWebLoginStatus(t('login.web_waiting'));
     }
 }
 
@@ -2596,7 +2664,7 @@ async function sendRegisterCode() {
     // cooldown for the number.
     if (button && button.disabled) return;
     if (button) button.disabled = true;
-    const result = await state.api.send_phone_code(phone);
+    const result = await state.api.send_register_code(phone);
     if (result.success) {
         registerState.codePhone = phone;
         showToast('success', t('login.code_sent'));
@@ -8159,6 +8227,7 @@ function bindStaticEvents() {
     document.getElementById('btn-refresh-qrcode').addEventListener('click', refreshQrcode);
     document.getElementById('btn-send-code').addEventListener('click', sendPhoneCode);
     document.getElementById('btn-phone-login').addEventListener('click', doPhoneLogin);
+    document.getElementById('btn-netease-web-login').addEventListener('click', openNeteaseWebLogin);
     document.getElementById('btn-register-check').addEventListener('click', checkRegisterPhone);
     document.getElementById('btn-register-send-code').addEventListener('click', sendRegisterCode);
     document.getElementById('btn-register-submit').addEventListener('click', doRegister);

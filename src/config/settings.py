@@ -387,6 +387,10 @@ class AuthSettings:
     # so the app comes back with the account still signed in.  Turning it
     # off in the settings keeps the app from saving the cookie.
     remember_login: bool = True
+    # Device cookies of the mobile login flow (_ntes_nuid / deviceId /
+    # server-issued NMTID ...).  They stay across restarts on purpose: a
+    # fresh device id on every launch is itself a risk signal.
+    device_cookies: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass
@@ -728,6 +732,16 @@ class Settings:
         if playback.exclusive_mode not in ("off", "wasapi", "coreaudio", "auto"):
             playback.exclusive_mode = "off"
         playback.sleep_timer_minutes = self._clamp_range(playback.sleep_timer_minutes, 0, 720, 0)
+
+        auth = self._data.auth
+        if not isinstance(auth.device_cookies, dict):
+            auth.device_cookies = {}
+        else:
+            auth.device_cookies = {
+                str(key): str(value)
+                for key, value in auth.device_cookies.items()
+                if str(key or "").strip() and str(value or "").strip()
+            }
 
         bili = self._data.bili
         bili.quality = self._clamp_range(bili.quality, 0, 127, 0)
