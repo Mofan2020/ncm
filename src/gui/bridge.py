@@ -758,7 +758,8 @@ class GuiBridge:
         bili_signed_in = self._bili_signed_in()
         pixiv_info = self._pixiv_account_info()
         pixiv_signed_in = bool(pixiv_info.get("logged_in"))
-        if not (netease_signed_in or bili_signed_in or pixiv_signed_in):
+        if not (netease_signed_in or bili_signed_in or pixiv_signed_in) \
+                and not self._has_local_backup_data():
             # 拒绝导出也走返回值，不抛异常：前端只认 success / error_key。
             return {"success": False, "error_key": "backup.login_required"}
         nickname = (user.nickname if netease_signed_in else "") or ""
@@ -836,6 +837,27 @@ class GuiBridge:
             self.logger.warning("jjwxc backup export failed: %s", exc)
             payload.setdefault("errors", []).append(
                 {"section": "jjwxc", "message": str(exc)})
+        # YouTube 和 AO3 也没有账号：本地收藏直接进备份，不发请求。
+        try:
+            payload["youtube"] = backup_core.export_youtube_data(
+                self.youtube.store,
+                sections=sections,
+                progress=self._on_backup_progress,
+            )
+        except Exception as exc:
+            self.logger.warning("youtube backup export failed: %s", exc)
+            payload.setdefault("errors", []).append(
+                {"section": "youtube", "message": str(exc)})
+        try:
+            payload["ao3"] = backup_core.export_ao3_data(
+                self.ao3.store,
+                sections=sections,
+                progress=self._on_backup_progress,
+            )
+        except Exception as exc:
+            self.logger.warning("ao3 backup export failed: %s", exc)
+            payload.setdefault("errors", []).append(
+                {"section": "ao3", "message": str(exc)})
         if pixiv_signed_in:
             # Pixiv 的收藏和关注在云端，读失败也只是一节空数据。
             try:
@@ -863,6 +885,8 @@ class GuiBridge:
         bili_folders = bili_section.get("folders") or []
         bangumi_section = payload.get("bangumi") or {}
         jjwxc_section = payload.get("jjwxc") or {}
+        youtube_section = payload.get("youtube") or {}
+        ao3_section = payload.get("ao3") or {}
         pixiv_section = payload.get("pixiv") or {}
         pixiv_counts = pixiv_section.get("counts") or {}
         return {
@@ -890,6 +914,8 @@ class GuiBridge:
             "jjwxc_history": len(jjwxc_section.get("history") or []),
             "jjwxc_progress": len(jjwxc_section.get("progress") or []),
             "jjwxc_downloads": len(jjwxc_section.get("downloads") or []),
+            "youtube_favorites": len(youtube_section.get("favorites") or []),
+            "ao3_favorites": len(ao3_section.get("favorites") or []),
             "pixiv_bookmarks": int(pixiv_counts.get("bookmarks") or 0),
             "pixiv_following": int(pixiv_counts.get("following") or 0),
             "pixiv_history": int(pixiv_counts.get("history") or 0),
@@ -898,6 +924,23 @@ class GuiBridge:
             "pixiv": pixiv_signed_in,
             "errors": payload.get("errors", []),
         }
+
+    def _has_local_backup_data(self) -> bool:
+        """本机的只读来源里有没有东西可导出（没登录任何账号时用）。"""
+        checks = (
+            lambda: bool(self.bangumi.store.favorites()
+                         or self.bangumi.store.history()),
+            lambda: bool(self.jjwxc.store.favorites()),
+            lambda: bool(self.youtube.store.favorites()),
+            lambda: bool(self.ao3.store.favorites()),
+        )
+        for check in checks:
+            try:
+                if check():
+                    return True
+            except Exception as exc:  # noqa: BLE001 - 读不出来当作没有
+                self.logger.debug("local backup probe failed: %s", exc)
+        return False
 
     def _bili_signed_in(self) -> bool:
         """Whether a Bilibili account is signed in."""
@@ -944,10 +987,12 @@ class GuiBridge:
             except (OSError, backup_core.BackupError) as exc:
                 return {"success": False, "error_key": "backup.read_failed",
                         "message": str(exc)}
-            local_only = bool(peek.get("bangumi")) and not any(
-                peek.get(key) for key in
-                ("account", "liked_song_ids", "playlists", "followed_artists",
-                 "bilibili", "pixiv"))
+            has_local = any(peek.get(key) for key in
+                            ("bangumi", "jjwxc", "youtube", "ao3"))
+            has_account = any(peek.get(key) for key in
+                              ("account", "liked_song_ids", "playlists",
+                               "followed_artists", "bilibili", "pixiv"))
+            local_only = has_local and not has_account
             if not local_only:
                 return {"success": False, "error_key": "backup.login_required"}
         try:
@@ -978,6 +1023,8 @@ class GuiBridge:
             "bilibili": plan.get("bilibili", {}),
             "bangumi": plan.get("bangumi", {}),
             "jjwxc": plan.get("jjwxc", {}),
+            "youtube": plan.get("youtube", {}),
+            "ao3": plan.get("ao3", {}),
             "pixiv": plan.get("pixiv", {}),
             "skipped": [{"id": item.get("id"), "name": item.get("name"),
                          "reason": item.get("reason")}
@@ -1005,6 +1052,8 @@ class GuiBridge:
                 pixiv=self.pixiv.client if self._pixiv_signed_in() else None,
                 store=self.bangumi.store,
                 jjwxc=self.jjwxc.store,
+                youtube=self.youtube.store,
+                ao3=self.ao3.store,
             )
         except Exception as exc:
             self.logger.warning("account backup import failed: %s", exc)
@@ -1034,6 +1083,8 @@ class GuiBridge:
             "bilibili": result.get("bilibili", {}),
             "bangumi": result.get("bangumi", {}),
             "jjwxc": result.get("jjwxc", {}),
+            "youtube": result.get("youtube", {}),
+            "ao3": result.get("ao3", {}),
             "pixiv": result.get("pixiv", {}),
             "errors": result.get("errors", []),
         }

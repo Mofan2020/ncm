@@ -330,7 +330,11 @@ already have backups. The content is JSON, version 4:
   "liked_albums": [...], "subscribed_djradios": [...], "liked_mvs": [...],
   "play_record": [...],
   "local_state": {"play_counts": {...}, "favorites": [...], "recent": [...]},
-  "bilibili": {"account": {...}, "folders": [{"id": "9", "videos": [...]}]}
+  "bilibili": {"account": {...}, "folders": [{"id": "9", "videos": [...]}]},
+  "bangumi": {"favorites": [...], "history": [...]},
+  "jjwxc": {"favorites": [...], "history": [...], "progress": [...], "downloads": [...]},
+  "youtube": {"favorites": [{"id": "dQw4w9WgXcQ", "title": "…"}]},
+  "ao3": {"favorites": [{"id": "123456", "title": "…"}]}
 }
 ```
 
@@ -343,6 +347,10 @@ Rules:
   imports; a file with it imports the Bilibili part only when a Bilibili account is
   signed in, and says so when it skips it. Every valid part is imported, nothing is
   refused because another part is missing.
+- **Local-only sources travel in the same file.** `bangumi`, `jjwxc`, `youtube`
+  and `ao3` hold local favourites (and Bangumi/JJWXC history); they need no account,
+  make no network request, and are merged by id on import. With no account signed in,
+  export/import still works as long as one of those sections has data.
 
 ---
 

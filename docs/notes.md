@@ -4501,3 +4501,25 @@ Bangumi 的规则源在客户端里显示「规则不能用：{detail}」（`ban
   （设置归一化、YAML 往返、白名单、控件与文案、旧独占值迁移）；`check-settings-form.mjs`
   与 `test_frontend_assets.py` 登记新函数/全局。
 - 未验证：WebKit/WebView2 里真播放时听感（需要星手动听一下）；rAF 无关，纯音频图。
+
+## 2026-12-24 · AO3 / YouTube 本地收藏接入 .ncmbk（v3.42.0）
+
+- 备份节新增 `youtube.favorites`、`ao3.favorites`（`backup.py` 的 `SECTIONS` /
+  `export_youtube_data` / `export_ao3_data` / `_youtube_plan` / `_ao3_plan`，
+  `apply_import` 多了 `youtube=` / `ao3=` 两个参数，按 id 合并、上限 1000 不变）。
+  两边都没有账号，导出导入都不发请求。
+- 导出闸门：以前一个账号都没登录就拒绝导出，现在本机 Bangumi / 晋江 / AO3 /
+  YouTube 里有任何数据也放行（`GuiBridge._has_local_backup_data()`）。导入闸门同理：
+  文件里只有本地节、没有账号节时不需要登录（原来只认 bangumi 一节，现在四节都认）。
+- 前端：导出结果里加上两边收藏的数量，只有本地数据时状态栏和提示也会写出文件路径；
+  导入冲突弹窗的摘要多一行本地收藏条数，导入完成后把写回的数量接在提示末尾。
+  备份节勾选器是后端 `get_backup_sections()` 动态生成的，只补了 i18n 的
+  `backup.group_youtube` / `backup.group_ao3` / `backup.section.youtube.favorites` /
+  `backup.section.ao3.favorites` 和 `backup.phase_youtube` / `backup.phase_ao3`、
+  `backup.export_ao3` / `export_youtube` / `export_local(_short)`、`backup.import_ao3` /
+  `import_youtube`。
+- 测试：`tests/test_media_backup.py`（15 个用例：字段保留、坏行丢弃、节过滤、进度、
+  节表、文件往返、导入计划、写回两个真 store、重复导入不重复、没有 store 不报错，
+  以及 GuiBridge 无登录导出/导入、空数据仍拒绝导出）。
+- 未做：AO3 尚未接入聚合搜索（以后接）。AO3 与 YouTube 的「导出为 JSON」入口
+  保持不变，`.ncmbk` 与它并存。

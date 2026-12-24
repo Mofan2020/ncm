@@ -149,10 +149,26 @@
         "history": "Reading history",
         "progress": "Reading progress",
         "downloads": "Downloads"
+      },
+      "youtube": {
+        "favorites": "Saved videos"
+      },
+      "ao3": {
+        "favorites": "Saved works"
       }
     },
     "section_other": "Other",
-    "group_jjwxc": "JJWXC novels"
+    "group_jjwxc": "JJWXC novels",
+    "group_youtube": "YouTube",
+    "group_ao3": "AO3",
+    "phase_youtube": "Exporting YouTube favorites",
+    "phase_ao3": "Exporting AO3 favorites",
+    "export_ao3": "AO3 favorites: {count}",
+    "export_youtube": "YouTube favorites: {count}",
+    "export_local": "Export saved to {path}",
+    "export_local_short": "Export finished",
+    "import_ao3": "AO3 favorites restored: {count}",
+    "import_youtube": "YouTube favorites restored: {count}"
   },
   "bangumi": {
     "api_host": "API host",

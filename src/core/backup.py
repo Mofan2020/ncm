@@ -32,11 +32,13 @@
       "bilibili": {"account": {...}, "folders": [...]},
       "bangumi": {"favorites": [...], "history": [...]},
       "pixiv": {"account": {...}, "bookmarks": [...], "following": [...], "history": []},
-      "jjwxc": {"favorites": [...], "history": [...], "progress": [...], "downloads": [...]}
+      "jjwxc": {"favorites": [...], "history": [...], "progress": [...], "downloads": [...]},
+      "youtube": {"favorites": [...]},
+      "ao3": {"favorites": [...]}
     }
 
-``bilibili`` / ``bangumi`` / ``pixiv`` / ``jjwxc`` 这四节各自独立：备份里没有就跳过，
-某一节读失败也不让整次导出失败。
+``bilibili`` / ``bangumi`` / ``pixiv`` / ``jjwxc`` / ``youtube`` / ``ao3`` 这六节各自
+独立：备份里没有就跳过，某一节读失败也不让整次导出失败。
 
 模块不碰 GUI，也不直接发网络请求：数据从 :class:`NeteaseAPI` 的公开方法读，
 写操作也只用它的公开方法，所以测试可以拿假 API 对象跑（``tests/test_account_backup.py``）。
@@ -89,10 +91,12 @@ __all__ = [
     "apply_import",
     "default_backup_name",
     "export_account_data",
+    "export_ao3_data",
     "export_bangumi_data",
     "export_bilibili_data",
     "export_jjwxc_data",
     "export_pixiv_data",
+    "export_youtube_data",
     "normalize_sections",
     "plan_import",
     "read_backup_file",
@@ -163,6 +167,8 @@ PHASE_BILI = "bilibili"
 PHASE_BANGUMI = "bangumi"
 PHASE_PIXIV = "pixiv"
 PHASE_JJWXC = "jjwxc"
+PHASE_YOUTUBE = "youtube"
+PHASE_AO3 = "ao3"
 
 #: 网易云那一组。
 GROUP_NETEASE = "netease"
@@ -178,6 +184,12 @@ GROUP_PIXIV = "pixiv"
 
 #: 晋江那一组。
 GROUP_JJWXC = "jjwxc"
+
+#: YouTube 那一组。
+GROUP_YOUTUBE = "youtube"
+
+#: AO3 那一组。
+GROUP_AO3 = "ao3"
 
 
 @dataclass(frozen=True)
@@ -243,6 +255,8 @@ SECTIONS: tuple[BackupSection, ...] = (
     _section("jjwxc.history", GROUP_JJWXC, ("jjwxc", "history")),
     _section("jjwxc.progress", GROUP_JJWXC, ("jjwxc", "progress")),
     _section("jjwxc.downloads", GROUP_JJWXC, ("jjwxc", "downloads")),
+    _section("youtube.favorites", GROUP_YOUTUBE, ("youtube", "favorites")),
+    _section("ao3.favorites", GROUP_AO3, ("ao3", "favorites")),
 )
 
 #: 所有的节编号。
@@ -1180,6 +1194,126 @@ def export_jjwxc_data(
     }
 
 
+def export_youtube_data(
+    store: Any,
+    *,
+    sections: Iterable[str] | None = None,
+    progress: Callable[[str, int, int], None] | None = None,
+) -> dict[str, Any]:
+    """把 YouTube 的本地收藏整理成一节。
+
+    YouTube 不登录，收藏只在本机（``youtube.json``），所以这里**没有网络
+    请求**。``sections`` 是要导出的节（见 :data:`SECTIONS`），``None`` 表示全导。
+
+    返回的这一节长这样：
+
+    .. code-block:: json
+
+        {
+          "favorites": [{"id": "dQw4w9WgXcQ", "title": "…", "author": "…"}],
+          "errors": []
+        }
+    """
+    errors: list[dict[str, str]] = []
+    wanted = _wanted_in_group(sections, GROUP_YOUTUBE)
+
+    def report(phase: str, current: int, total: int) -> None:
+        if progress is not None:
+            progress(phase, current, total)
+
+    report(PHASE_YOUTUBE, 0, 1)
+    try:
+        state = store.exportable_state() or {}
+    except Exception as exc:  # noqa: BLE001 - 读不出来也要把别的部分导出
+        state = {}
+        errors.append({"section": PHASE_YOUTUBE, "message": str(exc)})
+
+    favorites: list[dict[str, Any]] = []
+    if "youtube.favorites" in wanted:
+        for item in state.get("favorites") or []:
+            if not isinstance(item, dict):
+                continue
+            key = str(item.get("id") or item.get("video_id") or "").strip()
+            if not key:
+                continue
+            favorites.append({
+                "id": key,
+                "title": str(item.get("title") or ""),
+                "author": str(item.get("author") or ""),
+                "duration": item.get("duration") or 0,
+                "thumbnail": str(item.get("thumbnail") or ""),
+                "description": str(item.get("description") or ""),
+                "added": item.get("added"),
+            })
+
+    report(PHASE_YOUTUBE, 1, 1)
+    return {"favorites": favorites, "errors": errors}
+
+
+def export_ao3_data(
+    store: Any,
+    *,
+    sections: Iterable[str] | None = None,
+    progress: Callable[[str, int, int], None] | None = None,
+) -> dict[str, Any]:
+    """把 AO3 的本地收藏整理成一节。
+
+    AO3 不登录，收藏只在本机（``ao3.json``），所以这里**没有网络请求**。
+
+    返回的这一节长这样：
+
+    .. code-block:: json
+
+        {
+          "favorites": [{"id": "123", "title": "…", "author": "…"}],
+          "errors": []
+        }
+    """
+    errors: list[dict[str, str]] = []
+    wanted = _wanted_in_group(sections, GROUP_AO3)
+
+    def report(phase: str, current: int, total: int) -> None:
+        if progress is not None:
+            progress(phase, current, total)
+
+    report(PHASE_AO3, 0, 1)
+    try:
+        state = store.exportable_state() or {}
+    except Exception as exc:  # noqa: BLE001 - 读不出来也要把别的部分导出
+        state = {}
+        errors.append({"section": PHASE_AO3, "message": str(exc)})
+
+    favorites: list[dict[str, Any]] = []
+    if "ao3.favorites" in wanted:
+        for item in state.get("favorites") or []:
+            if not isinstance(item, dict):
+                continue
+            key = str(item.get("id") or item.get("work_id") or "").strip()
+            if not key:
+                continue
+            favorites.append({
+                "id": key,
+                "title": str(item.get("title") or ""),
+                "author": str(item.get("author") or ""),
+                "fandoms": [str(tag) for tag in (item.get("fandoms") or [])],
+                "tags": [str(tag) for tag in (item.get("tags") or [])],
+                "rating": str(item.get("rating") or ""),
+                "warnings": [str(tag) for tag in (item.get("warnings") or [])],
+                "summary": str(item.get("summary") or ""),
+                "language": str(item.get("language") or ""),
+                "words": item.get("words") or 0,
+                "chapters": item.get("chapters") or 0,
+                "kudos": item.get("kudos") or 0,
+                "hits": item.get("hits") or 0,
+                "bookmarks": item.get("bookmarks") or 0,
+                "updated": str(item.get("updated") or ""),
+                "added": item.get("added"),
+            })
+
+    report(PHASE_AO3, 1, 1)
+    return {"favorites": favorites, "errors": errors}
+
+
 def export_pixiv_data(
     pixiv: Any,
     *,
@@ -2050,6 +2184,8 @@ def plan_import(api: Any, payload: dict[str, Any], *, uid: str,
         "bilibili": bili_plan,
         "bangumi": _bangumi_plan(payload),
         "jjwxc": _jjwxc_plan(payload),
+        "youtube": _youtube_plan(payload),
+        "ao3": _ao3_plan(payload),
         "pixiv": pixiv_plan,
         "warnings": ([{"section": "playlists", "message": playlists_error}]
                      if playlists_error else [])
@@ -2201,6 +2337,77 @@ def _jjwxc_plan(payload: dict[str, Any]) -> dict[str, Any]:
         "history_count": len(history),
         "progress_count": len(progress_rows),
         "download_count": len(downloads),
+    }
+
+
+def _youtube_plan(payload: dict[str, Any]) -> dict[str, Any]:
+    """备份文件里的 YouTube 本地收藏。
+
+    YouTube 没有账号，所以这一节**永远可以恢复**：恢复只写本地，不碰网络。
+    """
+    data = payload.get("youtube")
+    if not isinstance(data, dict):
+        data = {}
+    favorites: list[dict[str, Any]] = []
+    for raw in (data.get("favorites") or []):
+        if not isinstance(raw, dict):
+            continue
+        key = str(raw.get("id") or raw.get("video_id") or "").strip()
+        if not key:
+            continue
+        favorites.append({
+            "id": key,
+            "title": str(raw.get("title") or ""),
+            "author": str(raw.get("author") or ""),
+            "duration": raw.get("duration") or 0,
+            "thumbnail": str(raw.get("thumbnail") or ""),
+            "description": str(raw.get("description") or ""),
+            "added": raw.get("added"),
+        })
+    return {
+        "available": bool(favorites),
+        "favorites": favorites,
+        "favorite_count": len(favorites),
+    }
+
+
+def _ao3_plan(payload: dict[str, Any]) -> dict[str, Any]:
+    """备份文件里的 AO3 本地收藏。
+
+    AO3 没有账号，所以这一节**永远可以恢复**：恢复只写本地，不碰网络。
+    """
+    data = payload.get("ao3")
+    if not isinstance(data, dict):
+        data = {}
+    favorites: list[dict[str, Any]] = []
+    for raw in (data.get("favorites") or []):
+        if not isinstance(raw, dict):
+            continue
+        key = str(raw.get("id") or raw.get("work_id") or "").strip()
+        if not key:
+            continue
+        favorites.append({
+            "id": key,
+            "title": str(raw.get("title") or ""),
+            "author": str(raw.get("author") or ""),
+            "fandoms": [str(tag) for tag in (raw.get("fandoms") or [])],
+            "tags": [str(tag) for tag in (raw.get("tags") or [])],
+            "rating": str(raw.get("rating") or ""),
+            "warnings": [str(tag) for tag in (raw.get("warnings") or [])],
+            "summary": str(raw.get("summary") or ""),
+            "language": str(raw.get("language") or ""),
+            "words": raw.get("words") or 0,
+            "chapters": raw.get("chapters") or 0,
+            "kudos": raw.get("kudos") or 0,
+            "hits": raw.get("hits") or 0,
+            "bookmarks": raw.get("bookmarks") or 0,
+            "updated": str(raw.get("updated") or ""),
+            "added": raw.get("added"),
+        })
+    return {
+        "available": bool(favorites),
+        "favorites": favorites,
+        "favorite_count": len(favorites),
     }
 
 
@@ -2491,7 +2698,9 @@ def apply_import(api: Any, payload: dict[str, Any], plan: dict[str, Any],
                  bili: Any = None,
                  pixiv: Any = None,
                  store: Any = None,
-                 jjwxc: Any = None) -> dict[str, Any]:
+                 jjwxc: Any = None,
+                 youtube: Any = None,
+                 ao3: Any = None) -> dict[str, Any]:
     """按用户的决定把备份并进当前账号。
 
     ``decisions`` 的形状是 ``{"playlists": {歌单 id: {"action": ..., "name": ...}}}``，
@@ -2507,6 +2716,9 @@ def apply_import(api: Any, payload: dict[str, Any], plan: dict[str, Any],
 
     ``jjwxc`` 是本机的 :class:`~src.core.jjwxc_store.JjwxcStore`。晋江的
     收藏、阅读历史、阅读进度和下载记录写回它，同样**不碰服务器**。
+
+    ``youtube`` / ``ao3`` 是本机的 YouTubeStore / Ao3Store。两边的本地
+    收藏写回它们，同样**不碰服务器**。
 
     ``pixiv`` 是当前登录的 :class:`~src.core.pixiv.PixivClient`。没登录就
     传 ``None``：Pixiv 那一节只计进 ``skipped``，别的部分照常写。
@@ -2542,6 +2754,8 @@ def apply_import(api: Any, payload: dict[str, Any], plan: dict[str, Any],
             "bangumi": {"favorites_added": 0, "history_added": 0},
             "jjwxc": {"favorites_added": 0, "history_added": 0,
                       "progress_added": 0, "downloads_added": 0},
+            "youtube": {"favorites_added": 0},
+            "ao3": {"favorites_added": 0},
             "pixiv": {"bookmarks_added": 0, "bookmarks_skipped": 0,
                       "followed": 0, "skipped": 0},
             "errors": [{"section": "conflicts",
@@ -2859,6 +3073,31 @@ def apply_import(api: Any, payload: dict[str, Any], plan: dict[str, Any],
             errors.append({"section": PHASE_JJWXC, "message": str(exc)})
         report(PHASE_JJWXC, 1, 1)
 
+    # -- YouTube 本地收藏 ----------------------------------------------------
+    # 没有账号，备份里有就写回本地，不发请求。
+    youtube_result = {"favorites_added": 0}
+    youtube_plan = plan.get("youtube") or {}
+    if youtube_plan.get("available") and youtube is not None:
+        report(PHASE_YOUTUBE, 0, 1)
+        try:
+            youtube_result["favorites_added"] = int(
+                youtube.merge_favorites(youtube_plan.get("favorites") or []))
+        except Exception as exc:  # noqa: BLE001
+            errors.append({"section": PHASE_YOUTUBE, "message": str(exc)})
+        report(PHASE_YOUTUBE, 1, 1)
+
+    # -- AO3 本地收藏 --------------------------------------------------------
+    ao3_result = {"favorites_added": 0}
+    ao3_plan = plan.get("ao3") or {}
+    if ao3_plan.get("available") and ao3 is not None:
+        report(PHASE_AO3, 0, 1)
+        try:
+            ao3_result["favorites_added"] = int(
+                ao3.merge_favorites(ao3_plan.get("favorites") or []))
+        except Exception as exc:  # noqa: BLE001
+            errors.append({"section": PHASE_AO3, "message": str(exc)})
+        report(PHASE_AO3, 1, 1)
+
     return {
         "ok": True,
         "songs_liked": songs_liked,
@@ -2878,6 +3117,8 @@ def apply_import(api: Any, payload: dict[str, Any], plan: dict[str, Any],
         "bilibili": bili_result,
         "bangumi": bangumi_result,
         "jjwxc": jjwxc_result,
+        "youtube": youtube_result,
+        "ao3": ao3_result,
         "pixiv": pixiv_result,
         "errors": errors,
     }

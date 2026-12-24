@@ -149,10 +149,26 @@
         "history": "阅读记录",
         "progress": "阅读进度",
         "downloads": "下载记录"
+      },
+      "youtube": {
+        "favorites": "收藏的视频"
+      },
+      "ao3": {
+        "favorites": "收藏的作品"
       }
     },
     "section_other": "其它",
-    "group_jjwxc": "晋江小说"
+    "group_jjwxc": "晋江小说",
+    "group_youtube": "YouTube",
+    "group_ao3": "AO3",
+    "phase_youtube": "导出 YouTube 收藏",
+    "phase_ao3": "导出 AO3 收藏",
+    "export_ao3": "AO3 收藏 {count} 篇",
+    "export_youtube": "YouTube 收藏 {count} 个",
+    "export_local": "已导出到 {path}",
+    "export_local_short": "导出完成",
+    "import_ao3": "AO3 收藏 {count} 篇已写回本机",
+    "import_youtube": "YouTube 收藏 {count} 个已写回本机"
   },
   "bangumi": {
     "api_host": "API 主机",

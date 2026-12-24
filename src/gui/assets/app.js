@@ -1872,6 +1872,17 @@ async function exportAccountBackup() {
                 ? t('backup.export_pixiv', counts)
                 : t('backup.export_pixiv_only', {path: result.path || '', ...counts}));
         }
+        // 本地收藏（AO3、YouTube）也在文件里，数量说一句；只有本地数据时
+        // 上面的账号几段全是空的，这里还得把路径说出来。
+        const ao3Favorites = result.ao3_favorites || 0;
+        const youtubeFavorites = result.youtube_favorites || 0;
+        const localParts = [];
+        if (ao3Favorites) localParts.push(t('backup.export_ao3', {count: ao3Favorites}));
+        if (youtubeFavorites) localParts.push(t('backup.export_youtube', {count: youtubeFavorites}));
+        if (localParts.length) segments.push(localParts.join(' · '));
+        if (segments.length === 0) {
+            segments.push(t('backup.export_local', {path: result.path || ''}));
+        }
         setBackupStatus(segments.join(' · '));
         setBackupProgress(0, 0);
         const short = [];
@@ -1892,6 +1903,8 @@ async function exportAccountBackup() {
         if (hasPixiv) {
             short.push(t('backup.export_pixiv', {bookmarks: pixivMarks, following: pixivUsers}));
         }
+        if (localParts.length) short.push(localParts.join(' · '));
+        if (short.length === 0) short.push(t('backup.export_local_short'));
         showToast('success', short.join(' · '), 6000);
     } catch (err) {
         console.error(err);
@@ -1972,6 +1985,16 @@ function renderBackupConflicts(plan) {
             lines.push(t('backup.netease_skip'));
         }
         summary.textContent = lines.join(' · ');
+    }
+    const ao3Count = Number(plan.ao3 && plan.ao3.favorite_count) || 0;
+    const youtubeCount = Number(plan.youtube && plan.youtube.favorite_count) || 0;
+    if (summary && (ao3Count || youtubeCount)) {
+        const localLine = [];
+        if (ao3Count) localLine.push(t('backup.import_ao3', {count: ao3Count}));
+        if (youtubeCount) localLine.push(t('backup.import_youtube', {count: youtubeCount}));
+        const current = summary.textContent || '';
+        summary.textContent = current ? `${current} · ${localLine.join(' · ')}`
+            : localLine.join(' · ');
     }
     renderBackupBilibili(plan.bilibili || {});
     renderBackupPixiv(plan.pixiv || {});
@@ -2147,6 +2170,14 @@ async function applyBackupConflicts() {
                 bookmarks: pixiv.bookmarks_added || 0,
                 followed: pixiv.followed || 0,
             }));
+        }
+        const ao3Restored = result.ao3 || {};
+        if (ao3Restored.favorites_added) {
+            extras.push(t('backup.import_ao3', {count: ao3Restored.favorites_added}));
+        }
+        const youtubeRestored = result.youtube || {};
+        if (youtubeRestored.favorites_added) {
+            extras.push(t('backup.import_youtube', {count: youtubeRestored.favorites_added}));
         }
         if (bili.folders_created || bili.videos_added) {
             extras.push(t('backup.import_bili', {
