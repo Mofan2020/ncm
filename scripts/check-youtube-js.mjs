@@ -230,10 +230,10 @@ const state = {
         },
         youtube_download: async (id, quality, meta) => {
             calls.download.push([id, quality, meta]);
-            sandbox.onYoutubeDownloadProgress({
+            sandbox.YouTubeUI.onDownloadProgress({
                 status: 'downloading', progress: 40, downloaded: 40, total: 100,
             });
-            sandbox.onYoutubeDownloadProgress({status: 'completed', progress: 100});
+            sandbox.YouTubeUI.onDownloadProgress({status: 'completed', progress: 100});
             return {success: true, path: '/tmp/out.mp4'};
         },
         youtube_cancel_download: async (id) => {

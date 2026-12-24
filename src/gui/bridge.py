@@ -45,6 +45,7 @@ from src.core.localmusic import (
 from src.core.lyrics import build_timed_lyrics
 from src.core.mediaserver import get_media_server
 from src.core.metacache import get_meta_cache
+from src.gui.ao3_bridge import Ao3Bridge, clean_mirrors
 from src.gui.bangumi_bridge import BangumiBridge
 from src.gui.bilibili_bridge import BilibiliBridge
 from src.gui.jjwxc_bridge import JjwxcBridge
@@ -201,6 +202,8 @@ class GuiBridge:
         self.youtube = YouTubeBridge(media=self.media)
         # 晋江：不登录，只看公开免费内容。收藏/历史/进度/下载记录全在本地。
         self.jjwxc = JjwxcBridge()
+        # AO3：不登录、只读；收藏存本地 ao3.json，镜像清单在设置里。
+        self.ao3 = Ao3Bridge(mirrors=self.settings.ao3.mirrors or None)
         # The remembered Bilibili cookie has to reach the media server too:
         # the CDN refuses the video streams without it.
         bili_session = self.bilibili.session
@@ -319,6 +322,12 @@ class GuiBridge:
                 # can show it next to the other playback settings instead of
                 # hiding it behind a control that only the desktop has.
                 "crossfade_duration": self.settings.playback.crossfade_duration,
+                "exclusive_mode": self.settings.playback.exclusive_mode,
+                "sleep_timer_minutes": self.settings.playback.sleep_timer_minutes,
+                "eq_enabled": self.settings.playback.eq_enabled,
+                "eq_preset": self.settings.playback.eq_preset,
+                "eq_bands": list(self.settings.playback.eq_bands),
+                "surround_level": self.settings.playback.surround_level,
             },
             "ui": {
                 "language": self.settings.ui.language,
@@ -372,6 +381,9 @@ class GuiBridge:
                 "mirrors": [dict(item) for item in (self.settings.bangumi.mirrors or [])],
                 "resource_sites": [dict(item)
                                    for item in (self.settings.bangumi.resource_sites or [])],
+            },
+            "ao3": {
+                "mirrors": list(self.settings.ao3.mirrors or []),
             },
             "jjwxc": {
                 "download_dir": self.settings.jjwxc.download_dir or "",
@@ -462,6 +474,10 @@ class GuiBridge:
                     "nsfw_mode", "include_r18", "hide_ai", "quality",
                     "download_dir", "template", "bookmark_private",
                     "page_size"}))
+            elif category == "ao3":
+                cleaned = clean_mirrors(data.get("mirrors"))
+                self.settings.update_ao3(mirrors=cleaned)
+                self.ao3.set_mirrors(cleaned)
             elif category == "jjwxc":
                 # 晋江的设置：不在这张表里的话，设置弹窗里改了存不下去。
                 self.settings.update_jjwxc(**self._clean(data, {
@@ -534,7 +550,13 @@ class GuiBridge:
                                       "resume_playback", "report_play_count", "local_dirs",
                                       "local_video_dirs",
                                       "scan_depth", "show_translation", "last_local_dir",
-                                      "lyrics_scroll_idle_seconds"})
+                                      "lyrics_scroll_idle_seconds",
+                                      # 这几项以前不在白名单里：设置弹窗里改了也存不下来。
+                                      "crossfade_duration", "exclusive_mode",
+                                      "sleep_timer_minutes",
+                                      # 音效：均衡器与 3D 环绕。
+                                      "eq_enabled", "eq_preset", "eq_bands",
+                                      "surround_level"})
         if "play_mode" in cleaned and cleaned["play_mode"] not in PLAY_MODES:
             cleaned["play_mode"] = "list"
         if isinstance(cleaned.get("local_dirs"), list):
@@ -3304,6 +3326,91 @@ class GuiBridge:
             return {"success": False, "message": f"读取文件失败：{exc}",
                     "added": 0}
         return self.youtube.import_json(payload)
+
+    # ------------------------------------------------------------------ AO3
+    #
+    # AO3 不登录：只读公开页，收藏写本地 ao3.json，镜像清单存设置。
+    def ao3_search(self, keyword: str = "", page: int = 1) -> dict[str, Any]:
+        """搜索 AO3 作品。"""
+        return self.ao3.search(keyword, page=int(page or 1))
+
+    def ao3_work(self, work_id: str = "") -> dict[str, Any]:
+        """作品详情（标签、章节列表）。"""
+        return self.ao3.work(work_id)
+
+    def ao3_chapter(self, work_id: str = "", chapter_id: str = "") -> dict[str, Any]:
+        """章节正文。"""
+        return self.ao3.chapter(work_id, chapter_id)
+
+    def ao3_favorites(self) -> dict[str, Any]:
+        return self.ao3.favorites()
+
+    def ao3_set_favorite(self, work_id: str = "", favorite: bool = True,
+                         meta: dict[str, Any] | None = None) -> dict[str, Any]:
+        return self.ao3.set_favorite(work_id, favorite, meta=meta)
+
+    def ao3_export_favorites(self) -> dict[str, Any]:
+        """把本地 AO3 收藏存成一个 JSON 文件（原生保存对话框）。"""
+        payload = self.ao3.export_json()
+        data = payload.get("data") or {}
+        if not self._window:
+            return {"success": False, "cancelled": True, "message": ""}
+        try:
+            result = self._window.create_file_dialog(
+                webview.SAVE_DIALOG,
+                directory=str(Path.home()),
+                save_filename=str(payload.get("filename")
+                                  or "SkycMedia-ao3-favorites.json"),
+                file_types=("JSON (*.json)",))
+        except Exception as exc:  # noqa: BLE001
+            self.logger.warning("ao3 export dialog failed: %s", exc)
+            return {"success": False, "message": str(exc)}
+        if not result:
+            return {"success": False, "cancelled": True, "message": ""}
+        chosen = result[0] if isinstance(result, list | tuple) else result
+        path = Path(str(chosen))
+        try:
+            path.write_text(json.dumps(data, ensure_ascii=False, indent=2),
+                            encoding="utf-8")
+        except OSError as exc:
+            self.logger.warning("cannot write the ao3 export: %s", exc)
+            return {"success": False, "message": str(exc)}
+        return {"success": True, "path": str(path),
+                "count": len(data.get("favorites") or [])}
+
+    def ao3_import_favorites(self) -> dict[str, Any]:
+        """合并一个导出的 AO3 收藏 JSON（原生打开对话框）。"""
+        if not self._window:
+            return {"success": False, "cancelled": True, "message": ""}
+        try:
+            result = self._window.create_file_dialog(
+                webview.OPEN_DIALOG, allow_multiple=False,
+                file_types=("JSON (*.json)",))
+        except Exception as exc:  # noqa: BLE001
+            self.logger.warning("ao3 import dialog failed: %s", exc)
+            return {"success": False, "message": str(exc)}
+        if not result:
+            return {"success": False, "cancelled": True, "message": ""}
+        chosen = result[0] if isinstance(result, list | tuple) else result
+        try:
+            raw = Path(str(chosen)).read_text(encoding="utf-8")
+            payload = json.loads(raw)
+        except (OSError, ValueError) as exc:
+            return {"success": False, "message": f"读取文件失败：{exc}",
+                    "added": 0}
+        return self.ao3.import_json(payload)
+
+    def ao3_mirrors(self) -> dict[str, Any]:
+        """当前生效的镜像清单与内置默认清单。"""
+        return self.ao3.mirrors()
+
+    def ao3_set_mirrors(self, mirrors: Any = None) -> dict[str, Any]:
+        """保存用户自己的镜像清单（空列表 = 回到默认清单）。"""
+        cleaned = clean_mirrors(mirrors)
+        self.settings.update_ao3(mirrors=cleaned)
+        result = self.ao3.set_mirrors(cleaned)
+        self.logger.info("ao3 mirrors updated: %s", result.get("mirrors"))
+        return result
 
     # ------------------------------------------------------------------ 晋江
     #

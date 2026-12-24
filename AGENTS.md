@@ -68,6 +68,10 @@ bundle can never reach a release.
 | `src/core/jjwxc.py` | `JjwxcClient` — JJWXC (晋江文学城) public endpoints: search with filters, book details, chapter list, chapter text |
 | `src/core/jjwxc_store.py` | Local JJWXC favourites, reading history, progress, downloads (`jjwxc.json`) |
 | `src/core/jjwxc_download.py` | Downloads a book's free chapters as TXT (VIP chapters are skipped) |
+| `src/core/ao3.py` | `Ao3Client` — Archive of Our Own read-only client: search, work, chapter, mirror fallback, DokiNet PoW |
+| `src/core/ao3_store.py` | Local AO3 favourites (`ao3.json`, max 1000) |
+| `src/core/youtube_download.py` | `YouTubeDownloader` — yt-dlp download (merge to mp4 when ffmpeg is available) |
+| `src/gui/ao3_bridge.py` | `Ao3Bridge` — AO3 search/work/chapter, local favourites, mirror list |
 | `src/core/backup.py` | `.ncmbk` export/import of the account data of both services |
 | `src/auth/login.py` | `LoginManager` — NetEase QR / phone captcha / cookie import |
 | `src/auth/bili_login.py` | `BiliSession` — the remembered Bilibili cookie (`bilibili.json`) |
@@ -76,7 +80,7 @@ bundle can never reach a release.
 | `src/gui/bridge.py` | `GuiBridge` — every JS-callable method (returns JSON-safe data) |
 | `src/gui/bilibili_bridge.py` | `BilibiliBridge` — translates the Bilibili client for the frontend |
 | `src/gui/theme.py` | Native window chrome: macOS `NSAppearance`, Windows dark title bar |
-| `src/gui/assets/` | `index.html` (markup + no-flash theme bootstrap), `style.css`, `app.js`, `bili-player.js`, `bili-player.html` + `bili-player-window.js` (the Bilibili player window), `jjwxc.js` + `jjwxc-reader.js` + `jjwxc-reader-window.js` + `jjwxc-reader.html` + `jjwxc-reader.css` (the JJWXC novel page and its reader window) |
+| `src/gui/assets/` | `index.html` (markup + no-flash theme bootstrap), `style.css`, `app.js`, `bili-player.js`, `bili-player.html` + `bili-player-window.js` (the Bilibili player window), `jjwxc.js` + `jjwxc-reader.js` + `jjwxc-reader-window.js` + `jjwxc-reader.html` + `jjwxc-reader.css` (the JJWXC novel page and its reader window), `youtube.js` (YouTube page, player modal, download controls), `ao3.js` (AO3 page: search, detail, reader, mirrors), `audio-fx.js` (Web Audio equalizer + 3D surround graph) |
 | `tests/` | pytest suite: crypto, api, downloader, settings, i18n, theme, bridge, live, library, localmusic, mediaserver, lyrics, player bridge (`tests/audio_fixtures.py` synthesises real MP3/FLAC bytes) |
 | `scripts/check-player-js.mjs` | Statistical checks for the frontend queue logic (node, run manually) |
 
@@ -386,6 +390,48 @@ the `meta Keywords` tag.
 
 **A free chapter has `href`, a VIP chapter has only `rel` plus a `[VIP]` mark.**
 Both kinds have to be recognised: the VIP one carries the `chapterid` too.
+
+---
+
+## AO3 (read-only source) and YouTube resolution
+
+**AO3 has no sign-in.** Search, work details and chapter text are public pages parsed
+by `src/core/ao3.py`; favourites live in `ao3.json` (`Ao3Store`, max 1000, merged by
+work id on import).
+
+| Purpose | Path |
+|---|---|
+| Search | `/works?work_search[query]=…&page=N&view_adult=true` |
+| Work details | `/works/{id}?view_adult=true` (chapter list in `#chapter_index`; single-chapter works have none) |
+| Chapter text | `/works/{id}/chapters/{chapter_id}?view_adult=true` |
+
+**The session must carry curl_cffi's Chrome TLS fingerprint** (`ao3.make_session()`).
+The DokiNet gate (go3-cn family mirrors) answers requests/urllib3 with `400
+{"ok":false,"error":"invalid"}` and archiveofourown.org answers 429 bot pages for the
+same OpenSSL fingerprint; `curl_cffi.Session(impersonate="chrome")` gets the real
+page (and the PoW challenge on the mirrors). A 400 from a mirror usually means the
+session was built with plain `requests`.
+
+Default mirror list (`DEFAULT_MIRRORS`): official `archiveofourown.org`, alias
+`archiveofourown.gay`, and third-party mirrors `go3-cn.online`, `go3-cn.xyz`,
+`ao3-agent.org` (then `ao3-agent.co`, `sbxz.org`). Mirrors are tried in order;
+`settings.ao3.mirrors` overrides them (empty = defaults, saved via `ao3_set_mirrors`).
+The DokiNet mirrors require a SHA-256 PoW (`parse_challenge` / `solve_pow`), the
+`pin_uam_pass` cookie is reused afterwards.
+
+**YouTube addresses are resolved with yt-dlp** (`YouTubeClient._extract_info`): the
+ANDROID InnerTube client no longer reliably returns muxed sound-bearing streams.
+Playback still uses the best muxed MP4 through the local media server; downloading
+(`YouTubeDownloader`) prefers H.264 + AAC merged into mp4 when ffmpeg is present and
+falls back to a single muxed format without it.
+
+**Sound effects** (`src/gui/assets/audio-fx.js`) are a Web Audio chain — preamp, ten
+peaking biquads (32 Hz–16 kHz), dry path plus a delayed/inverted stereo-widening wet
+path for 3D surround. The `<audio>` element is only attached to an `AudioContext`
+when the equalizer is on or surround > 0: once attached, a suspended context silences
+playback. `settings.playback.exclusive_mode` is app-level exclusivity only (starting
+one media element pauses the others); device-level WASAPI/CoreAudio exclusive output
+is not reachable from WebView2/WKWebView.
 
 ---
 

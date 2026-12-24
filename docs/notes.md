@@ -4435,3 +4435,69 @@ Bangumi 的规则源在客户端里显示「规则不能用：{detail}」（`ban
 - 测试：`tests/test_login.py`（手机端请求形状与签名、8821/-462 映射、响应解密、设备 cookie
   跨启动、注册仍走旧路由）、`tests/test_netease_web_login.py`（SimpleCookie 解析、登完自动
   关窗、手动关窗也算登录、取消、复用窗口）。
+
+## 2026-12-24 · YouTube 走 yt-dlp 与下载、AO3 只读来源、音效与独占（v3.41.0）
+
+### YouTube：播放改由 yt-dlp 解析，新增下载
+
+- 症状：多数视频打开就报「这个视频没有可直接播放的带声音格式」。ANDROID InnerTube
+  响应里不再稳定带 muxed format 18（实测 `jNQXAC9IVRw`、`9bZkp7q19f0`、`kJQP7kiw5Fk`
+  全部没有），dQw4w9WgXcQ 只是碰巧还有。
+- 改动：`YouTubeClient.video()` 改调 `_extract_info()`（yt-dlp）拿标题、作者、时长、
+  播放数、格式表；播放仍挑带声音的 muxed MP4（排除 HLS manifest，只认 https），
+  本地媒体服务器代理 `url_for_youtube()` 不变；`qualities` 列出所有有画面的清晰度给下载下拉用。限流仍按
+  5 分钟 4 次（一次 video() 算一次）。
+- 下载：新增 `src/core/youtube_download.py` 的 `YouTubeDownloader`：有 ffmpeg 时
+  `bestvideo[...][ext=mp4][vcodec^=avc1]+bestaudio[ext=m4a]` 合并成 mp4；`find_ffmpeg()`
+  （imageio-ffmpeg 或 PATH）找不到就退回单一带声音格式。进度沿 `on_progress` 回调
+  推给桥接层，`_call_js('onYoutubeDownloadProgress')` 到前端（app.js 里的入口转给
+  `YouTubeUI.onDownloadProgress`），弹窗里有清晰度下拉、下载、取消和进度条。单任务：
+  已有下载在跑时再点返回 `busy`。
+- 依赖：`requirements.txt` 加 `yt-dlp>=2025.1.1`。
+- 验证：live 打 `jNQXAC9IVRw` 拿到 240p 直链；`YouTubeDownloader` 真下了一遍
+  「Me at the zoo」到临时目录，合并出带 av1 视频 + aac 音频的 mp4（ffprobe 确认两种
+  流）。测试 `tests/test_youtube.py` 用固定的 yt-dlp info 字典替换 `_extract_info`，
+  不碰网络。
+
+### AO3：只读来源、本地收藏、镜像清单
+
+- 新增 `src/core/ao3.py`（`Ao3Client`：搜索、作品、章节、镜像回退、DokiNet PoW）、
+  `src/core/ao3_store.py`（`ao3.json`，上限 1000，导入按 id 去重）、
+  `src/gui/ao3_bridge.py`、`src/gui/assets/ao3.js` 与页面（搜索 / 本地收藏 / 镜像站三个
+  标签，详情面板、内嵌阅读器、上一章/下一章），首页卡片、顶部标签、`state.settings.ao3`。
+- **不登录**。搜索 URL `/works?work_search[query]=…`，详情 `/works/{id}?view_adult=true`，
+  章节 `/works/{id}/chapters/{cid}?view_adult=true`。
+- 根因记录：官方站和 DokiNet 镜像都按 TLS 指纹放行。venv 的 OpenSSL 3.x + requests /
+  urllib3 打官方站回 429 bot 页、打 go3-cn 一系回 `400 {"ok":false,"error":"invalid"}`；
+  用 `curl_cffi.Session(impersonate="chrome")`（`ao3.make_session()`）两个都正常。
+  已实测官方站搜索 20 条、作品、章节正文（5549 字符），以及 go3-cn.online 过 PoW 后
+  搜索 20 条。`requirements.txt` 加 `curl-cffi>=0.11.0`。
+- 默认镜像（`DEFAULT_MIRRORS`）：`archiveofourown.org`、`archiveofourown.gay`、
+  `go3-cn.online`、`go3-cn.xyz`、`ao3-agent.org`、`ao3-agent.co`、`sbxz.org`。
+  用户可在镜像页签增删（`ao3_set_mirrors` 写 `settings.ao3.mirrors`，空列表 = 默认）。
+- 没做：聚合搜索里没加 AO3；备份 `.ncmbk` 不含 AO3（YouTube 也不在）；AO3 没有登录、
+  评论、收藏到账号这些写操作。
+
+### 音效（均衡器 / 3D 环绕）与独占
+
+- 新增 `src/gui/assets/audio-fx.js`：Web Audio 链，`source → preamp → 10 段 peaking
+  (32 Hz–16 kHz) → dry → destination`，外加一路延迟 12 ms、反相 -0.6 的左右声道交叉
+  增益做 3D 展宽（wet 增益 = 强度/100 × 0.85）；前级在多段提升时按峰值降 0.6 dB/dB
+  避免削波。**效果全关时不建 AudioContext、不把 `<audio>` 接进图里**（接上之后上下文
+  被挂起会静音），`playAudio()` 里 `AudioFx.sync(audio, …)` + `resume()`，crossfade 的
+  第二个 `<audio>` 也接。
+- 设置存 `settings.playback`：`eq_enabled`、`eq_preset`（flat/pop/rock/jazz/classical/
+  bass/vocal/electronic/custom）、`eq_bands`（10 个 -12..12 dB，缺位补零、越界 clamp）、
+  `surround_level`（0–100）。`bridge._clean_playback` 白名单加上了这几项，顺手补回
+  一直没在白名单里的 `exclusive_mode` / `crossfade_duration` / `sleep_timer_minutes`
+  （以前在设置弹窗里改了存不下来），`get_settings()["playback"]` 也补全了。
+- 独占：浏览器内核（WebView2 / WKWebView）拿不到 WASAPI / CoreAudio 设备独占，原来
+  下拉里的 wasapi/coreaudio 选项是空头支票。现在下拉只留「关闭（共享模式）」和
+  「独占（播放时暂停其它播放器）」：document 上捕获 `play` 事件，任何一个媒体元素
+  开始播放就暂停其它媒体元素（音乐、B 站、YouTube、本地视频同时只响一个）；旧值
+  wasapi/coreaudio 归一化时映射成 auto。提示文案改成如实描述。
+- 验证：`scripts/check-audio-fx.mjs`（假 AudioContext 跑真 audio-fx.js：滤波器频点、
+  增益、干湿路由、交叉延迟、关闭时零副作用、重复 attach 不重建）；`tests/test_audio_fx.py`
+  （设置归一化、YAML 往返、白名单、控件与文案、旧独占值迁移）；`check-settings-form.mjs`
+  与 `test_frontend_assets.py` 登记新函数/全局。
+- 未验证：WebKit/WebView2 里真播放时听感（需要星手动听一下）；rAF 无关，纯音频图。

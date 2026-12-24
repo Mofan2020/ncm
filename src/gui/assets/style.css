@@ -4427,3 +4427,281 @@ overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 
 .yt-fav-btn { min-width: 78px; }
+
+/* ================================ AO3 ================================ */
+
+/* 搜索结果卡片：没有封面，靠标题、作者、同人圈三行撑起来。 */
+.ao3-card {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    width: 100%;
+    padding: 12px 14px;
+    border: 1px solid var(--divider);
+    border-radius: 10px;
+    background: var(--panel, transparent);
+    color: inherit;
+    text-align: left;
+    cursor: pointer;
+}
+
+.ao3-card:hover {
+    background: var(--hover, rgba(0, 0, 0, .05));
+}
+
+.ao3-card.is-favorite {
+    border-color: rgba(244, 63, 94, 0.45);
+}
+
+.ao3-card-title {
+    font-size: 14px;
+    font-weight: 600;
+    line-height: 1.4;
+    overflow-wrap: anywhere;
+}
+
+.ao3-card-sub {
+    font-size: 12px;
+    color: var(--text-3);
+}
+
+.ao3-card-fandom {
+    font-size: 11px;
+    color: var(--text-3);
+    opacity: .9;
+}
+
+/* 作品详情：盖在列表上的一整块面板（照晋江详情面板的结构）。 */
+.ao3-detail {
+    position: absolute;
+    inset: 0;
+    z-index: 40;
+    display: flex;
+    flex-direction: column;
+    background: var(--panel, #fff);
+    overflow-y: auto;
+}
+
+.ao3-detail-head {
+    display: flex;
+    align-items: flex-start;
+    gap: 12px;
+    padding: 14px 20px 12px;
+    border-bottom: 1px solid var(--divider);
+}
+
+.ao3-detail-headings {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+.ao3-detail-title {
+    font-size: 17px;
+    font-weight: 600;
+    overflow-wrap: anywhere;
+}
+
+.ao3-detail-meta {
+    margin-top: 4px;
+    font-size: 12px;
+    color: var(--text-3);
+    overflow-wrap: anywhere;
+}
+
+.ao3-detail-tags {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 8px;
+}
+
+.ao3-detail-tags .chip {
+    font-size: 11px;
+    padding: 2px 8px;
+    border-radius: 999px;
+    background: var(--hover, rgba(0, 0, 0, .05));
+    color: var(--text-3);
+}
+
+.ao3-detail-actions {
+    display: flex;
+    gap: 6px;
+    flex: 0 0 auto;
+}
+
+.ao3-detail-actions .btn-icon.is-active {
+    color: #f43f5e;
+    background: rgba(244, 63, 94, 0.14);
+}
+
+.ao3-detail-intro {
+    padding: 14px 20px;
+    font-size: 13px;
+    line-height: 1.75;
+    color: var(--text-2, var(--text-3));
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    border-bottom: 1px solid var(--divider);
+}
+
+.ao3-detail-chapters {
+    padding: 8px 12px 28px;
+}
+
+.ao3-chapter {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    padding: 9px 10px;
+    border: 0;
+    border-radius: 7px;
+    background: transparent;
+    color: inherit;
+    font-size: 13px;
+    text-align: left;
+    cursor: pointer;
+}
+
+.ao3-chapter:hover {
+    background: var(--hover, rgba(0, 0, 0, .05));
+}
+
+.ao3-chapter-title {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+/* 阅读器：覆盖整个页面的一层。 */
+.ao3-reader {
+    position: absolute;
+    inset: 0;
+    z-index: 45;
+    display: flex;
+    flex-direction: column;
+    background: var(--panel, #fff);
+}
+
+.ao3-reader-head {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 14px;
+    border-bottom: 1px solid var(--divider);
+    flex: 0 0 auto;
+}
+
+.ao3-reader-title {
+    flex: 1 1 auto;
+    min-width: 0;
+    font-size: 13px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.ao3-reader-state {
+    font-size: 12px;
+    color: var(--text-3);
+}
+
+.ao3-reader-scroller {
+    flex: 1 1 auto;
+    overflow-y: auto;
+    padding: 20px 18px 48px;
+}
+
+.ao3-reader-text {
+    max-width: 46em;
+    margin: 0 auto;
+    font-size: 17px;
+    line-height: 1.9;
+}
+
+.ao3-reader-paragraph {
+    margin: 0 0 1.05em;
+    word-break: break-word;
+    overflow-wrap: anywhere;
+}
+
+.ao3-reader-note {
+    color: var(--text-3);
+    text-align: center;
+}
+
+/* 镜像清单。 */
+.ao3-mirror-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin: 10px 0 14px;
+}
+
+.ao3-mirror-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 10px;
+    border-radius: 8px;
+    background: var(--hover, rgba(0, 0, 0, .05));
+}
+
+.ao3-mirror-index {
+    flex: 0 0 auto;
+    width: 18px;
+    font-size: 12px;
+    color: var(--text-3);
+    text-align: right;
+}
+
+.ao3-mirror-url {
+    flex: 1 1 auto;
+    min-width: 0;
+    font-size: 13px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.ao3-mirror-badge {
+    flex: 0 0 auto;
+    font-size: 10px;
+    padding: 1px 6px;
+    border-radius: 4px;
+    color: #2f855a;
+    background: rgba(47, 133, 90, .14);
+}
+
+/* --------------------------- 音效（均衡器 / 3D） --------------------------- */
+
+.eq-bands {
+    display: grid;
+    grid-template-columns: repeat(10, minmax(0, 1fr));
+    gap: 6px;
+    margin: 10px 0 4px;
+}
+
+.eq-band {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+    font-size: 10px;
+    color: var(--text-3);
+}
+
+.eq-band input[type="range"] {
+    width: 100%;
+    min-width: 0;
+    height: 110px;
+    writing-mode: vertical-lr;
+    direction: rtl;
+    accent-color: var(--accent, #4c8bf5);
+}
+
+.eq-band-label {
+    font-variant-numeric: tabular-nums;
+}

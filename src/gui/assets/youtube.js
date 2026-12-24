@@ -421,16 +421,6 @@ function ytRenderDownloadProgress(payload) {
     }
 }
 
-/** The backend pushes every progress event through this global. */
-function onYoutubeDownloadProgress(payload) {
-    if (!payload) return;
-    ytRenderDownloadProgress(payload);
-    if (payload.status === 'completed' || payload.status === 'failed'
-        || payload.status === 'cancelled') {
-        youtubeState.downloading = false;
-    }
-}
-
 async function ytStartDownload() {
     const detail = youtubeState.detail;
     const api = ytApi();
@@ -711,6 +701,15 @@ const YouTubeUI = {
         // 只刷新本地内容，绝不在这里自动搜 YouTube。
         if (youtubeState.tab === 'favorites') ytLoadFavorites();
         if (youtubeState.tab === 'search') ytRenderSearch();
+    },
+    /** 后端推来的下载进度；app.js 的 onYoutubeDownloadProgress 转到这里。 */
+    onDownloadProgress(payload) {
+        if (!payload) return;
+        ytRenderDownloadProgress(payload);
+        if (payload.status === 'completed' || payload.status === 'failed'
+            || payload.status === 'cancelled') {
+            youtubeState.downloading = false;
+        }
     },
 };
 

@@ -58,6 +58,8 @@
                     data-i18n="pixiv.title"></button>
             <button class="top-tab" type="button" data-view="youtube" data-sections="youtube"
                     data-i18n="youtube.title"></button>
+            <button class="top-tab" type="button" data-view="ao3" data-sections="ao3"
+                    data-i18n="ao3.title"></button>
             <button class="top-tab" type="button" data-view="jjwxc" data-sections="jjwxc"
                     data-i18n="jjwxc.title"></button>
         </nav>
@@ -121,6 +123,12 @@
                         <span class="home-card-title" data-i18n="youtube.title"></span>
                         <span class="home-card-desc" data-i18n="home.entry_youtube_desc"></span>
                         <span class="home-card-count" id="home-count-youtube"></span>
+                    </button>
+                    <button class="home-card" type="button" data-entry="ao3" id="home-entry-ao3">
+                        <span class="home-card-icon" data-entry="ao3" data-icon="file-text" aria-hidden="true"></span>
+                        <span class="home-card-title" data-i18n="ao3.title"></span>
+                        <span class="home-card-desc" data-i18n="home.entry_ao3_desc"></span>
+                        <span class="home-card-count" id="home-count-ao3"></span>
                     </button>
                     <button class="home-card" type="button" data-entry="jjwxc" id="home-entry-jjwxc">
                         <span class="home-card-icon" data-entry="jjwxc" data-icon="file-text" aria-hidden="true"></span>
@@ -1041,6 +1049,109 @@
         </div>
 
         <!-- ========================= jjwxc view ========================= -->
+        <!-- ========================= AO3 ========================= -->
+        <section class="view" id="view-ao3">
+            <div class="bili-page">
+                <div class="page-head">
+                    <button class="btn btn-icon" id="btn-ao3-back" type="button"
+                            data-icon="back" data-i18n-title="home.back_home" aria-label="back"></button>
+                    <h1 class="page-title" id="ao3-title" tabindex="-1" data-i18n="ao3.title"></h1>
+                </div>
+
+                <div class="top-tabs filter-seg" id="ao3-tabs" role="tablist">
+                    <button class="top-tab is-compact is-active" type="button" role="tab"
+                            data-ao3-tab="search" data-i18n="ao3.tab_search"></button>
+                    <button class="top-tab is-compact" type="button" role="tab"
+                            data-ao3-tab="favorites" data-i18n="ao3.tab_favorites"></button>
+                    <button class="top-tab is-compact" type="button" role="tab"
+                            data-ao3-tab="mirrors" data-i18n="ao3.tab_mirrors"></button>
+                </div>
+
+                <p class="page-hint" data-i18n="ao3.subtitle"></p>
+
+                <div id="ao3-seg-search">
+                    <div class="source-search inline-form">
+                        <div class="search-wrapper">
+                            <input type="search" id="ao3-search-input" autocomplete="off"
+                                   spellcheck="false"
+                                   data-i18n-placeholder="ao3.search_placeholder">
+                        </div>
+                        <button id="btn-ao3-search" class="btn btn-primary" type="button"
+                                data-i18n="ao3.tab_search"></button>
+                    </div>
+                    <div class="bili-grid" id="ao3-results"></div>
+                    <div class="page-state" id="ao3-search-state"></div>
+                    <button id="btn-ao3-more" class="btn btn-sm btn-block" type="button"
+                            hidden data-i18n="ao3.load_more"></button>
+                </div>
+
+                <div id="ao3-seg-favorites" hidden>
+                    <div class="page-hint" data-i18n="ao3.local_only_note"></div>
+                    <div class="bili-grid" id="ao3-favorites"></div>
+                    <div class="page-state" id="ao3-favorites-state"></div>
+                    <div class="inline-form">
+                        <button id="btn-ao3-export" class="btn btn-secondary" type="button"
+                                data-i18n="ao3.export"></button>
+                        <button id="btn-ao3-import" class="btn btn-secondary" type="button"
+                                data-i18n="ao3.import"></button>
+                    </div>
+                </div>
+
+                <div id="ao3-seg-mirrors" hidden>
+                    <div class="card glass">
+                        <div class="card-body">
+                            <p class="page-hint" data-i18n="ao3.mirrors_hint"></p>
+                            <div class="ao3-mirror-list" id="ao3-mirror-list"></div>
+                            <div class="inline-form">
+                                <input type="url" id="ao3-mirror-input" class="input"
+                                       autocomplete="off" spellcheck="false"
+                                       data-i18n-placeholder="ao3.mirror_placeholder">
+                                <button id="btn-ao3-mirror-add" class="btn btn-secondary"
+                                        type="button" data-i18n="ao3.mirror_add"></button>
+                                <button id="btn-ao3-mirror-reset" class="btn btn-secondary"
+                                        type="button" data-i18n="ao3.mirror_reset"></button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- 作品详情 -->
+                <div class="ao3-detail" id="ao3-detail" hidden>
+                    <div class="ao3-detail-head">
+                        <button class="btn btn-icon" id="btn-ao3-detail-close" type="button"
+                                data-icon="close" data-i18n-title="common.close" aria-label="close"></button>
+                        <div class="ao3-detail-headings">
+                            <div class="ao3-detail-title" id="ao3-detail-title"></div>
+                            <div class="ao3-detail-meta" id="ao3-detail-meta"></div>
+                            <div class="ao3-detail-tags" id="ao3-detail-tags"></div>
+                        </div>
+                        <div class="ao3-detail-actions">
+                            <button class="btn btn-icon" id="btn-ao3-detail-favorite" type="button"
+                                    data-icon="star" data-i18n-title="ao3.favorite"
+                                    aria-label="favorite"></button>
+                        </div>
+                    </div>
+                    <div class="ao3-detail-intro" id="ao3-detail-intro"></div>
+                    <div class="ao3-detail-chapters" id="ao3-detail-chapters"></div>
+                </div>
+
+                <!-- 阅读器 -->
+                <div class="ao3-reader" id="ao3-reader" hidden>
+                    <div class="ao3-reader-head">
+                        <button class="btn btn-icon" id="btn-ao3-reader-close" type="button"
+                                data-icon="close" data-i18n-title="common.close" aria-label="close"></button>
+                        <span class="ao3-reader-title" id="ao3-reader-title"></span>
+                        <span class="ao3-reader-state" id="ao3-reader-state"></span>
+                        <button class="btn btn-sm btn-secondary" id="btn-ao3-reader-prev" type="button"
+                                hidden data-i18n="ao3.prev_chapter"></button>
+                        <button class="btn btn-sm btn-secondary" id="btn-ao3-reader-next" type="button"
+                                hidden data-i18n="ao3.next_chapter"></button>
+                    </div>
+                    <div class="ao3-reader-scroller" id="ao3-reader-body"></div>
+                </div>
+            </div>
+        </section>
+
         <section class="view" id="view-jjwxc">
             <div class="bili-page">
                 <div class="page-head">
@@ -2000,12 +2111,43 @@
                         <span data-i18n="settings.exclusive_mode"></span>
                         <select id="exclusive-mode-select">
                             <option value="off" data-i18n="player.exclusive_mode_off"></option>
-                            <option value="wasapi" data-i18n="player.exclusive_mode_wasapi"></option>
-                            <option value="coreaudio" data-i18n="player.exclusive_mode_coreaudio"></option>
                             <option value="auto" data-i18n="player.exclusive_mode_auto"></option>
                         </select>
                     </label>
                     <p class="muted" data-i18n="settings.exclusive_mode_hint"></p>
+                </div>
+
+                <div class="group">
+                    <h3 class="group-title" data-i18n="settings.sound_effects"></h3>
+                    <label class="option">
+                        <span data-i18n="settings.eq_enabled"></span>
+                        <input type="checkbox" id="eq-enabled-check">
+                    </label>
+                    <label class="option">
+                        <span data-i18n="settings.eq_preset"></span>
+                        <select id="eq-preset-select">
+                            <option value="flat" data-i18n="settings.eq_preset_flat"></option>
+                            <option value="pop" data-i18n="settings.eq_preset_pop"></option>
+                            <option value="rock" data-i18n="settings.eq_preset_rock"></option>
+                            <option value="jazz" data-i18n="settings.eq_preset_jazz"></option>
+                            <option value="classical" data-i18n="settings.eq_preset_classical"></option>
+                            <option value="bass" data-i18n="settings.eq_preset_bass"></option>
+                            <option value="vocal" data-i18n="settings.eq_preset_vocal"></option>
+                            <option value="electronic" data-i18n="settings.eq_preset_electronic"></option>
+                            <option value="custom" data-i18n="settings.eq_preset_custom"></option>
+                        </select>
+                    </label>
+                    <div class="eq-bands" id="eq-bands"></div>
+                    <label class="option">
+                        <span data-i18n="settings.surround_level"></span>
+                        <input type="range" id="surround-level" min="0" max="100" step="5" value="0">
+                        <span id="surround-level-value">0%</span>
+                    </label>
+                    <div class="inline-form">
+                        <button id="btn-eq-reset" class="btn btn-secondary" type="button"
+                                data-i18n="settings.eq_reset"></button>
+                    </div>
+                    <p class="muted" data-i18n="settings.sound_effects_hint"></p>
                 </div>
 
                 <div class="group">
@@ -3327,6 +3469,7 @@
 <div class="toast-container" id="toast-container"></div>
 
 <script src="icons.js"></script>
+<script src="audio-fx.js"></script>
 <script src="bili-stream-loader.js"></script>
 <script src="danmaku-display.js"></script>
 <script src="bili-player.js"></script>
@@ -3334,6 +3477,7 @@
 <script src="pixiv.js"></script>
 <script src="youtube.js"></script>
 <script src="bangumi-source.js"></script>
+<script src="ao3.js"></script>
 <script src="jjwxc-reader.js"></script>
 <script src="jjwxc.js"></script>
 <script src="app.js"></script>

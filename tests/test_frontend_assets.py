@@ -136,6 +136,10 @@ _JS_GLOBALS = {
     "jjwxcState",
     # YouTube 页在 youtube.js 里（也在 app.js 之前加载）。
     "YouTubeUI",
+    # AO3 页在 ao3.js 里（也在 app.js 之前加载）。
+    "Ao3UI",
+    # 音效链在 audio-fx.js 里（也在 app.js 之前加载）。
+    "AudioFx",
     # 弹幕的显示规则在 danmaku-display.js 里，主窗口和播放窗口都加载它。
     "DanmakuDisplay",
 }

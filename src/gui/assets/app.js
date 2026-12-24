@@ -152,11 +152,15 @@ async function boot() {
         if (window.PixivUI) PixivUI.init();
         // YouTube 页的接线；进入页面不会自动发请求。
         if (window.YouTubeUI) YouTubeUI.init();
+        // AO3 页的接线；进入页面不会自动发请求。
+        if (window.Ao3UI) Ao3UI.init();
         showHome();
         watchSystemTheme();
         initMediaSession();
         initSleepTimer();
         initCrossfade();
+        bindSoundEffects();
+        initAudioFocus();
         initSearchSuggest();
         updateStatus('ready');
         renderAbout();
@@ -813,6 +817,7 @@ async function loadSettings() {
     player.sleepTimer.minutes = state.settings.playback.sleep_timer_minutes || 0;
     applyAppearance(state.settings);
     fillSettingsForm();
+    applySoundEffects(state.settings.playback);
 }
 
 function fillSettingsForm() {
@@ -853,6 +858,7 @@ function fillSettingsForm() {
     updateLyricsScrollIdleLabel();
     setValue('exclusive-mode-select', s.playback.exclusive_mode || 'off');
     setValue('sleep-timer-select', String(s.playback.sleep_timer_minutes || 0));
+    fillSoundEffectsForm(s.playback || {});
 
     // bilibili
     const bili = s.bili || {};
@@ -1138,6 +1144,10 @@ async function saveSettings() {
             lyrics_scroll_idle_seconds: parseInt(document.getElementById('lyrics-scroll-idle').value, 10),
             exclusive_mode: document.getElementById('exclusive-mode-select').value,
             sleep_timer_minutes: parseInt(document.getElementById('sleep-timer-select').value, 10),
+            eq_enabled: !!((document.getElementById('eq-enabled-check') || {}).checked),
+            eq_preset: (document.getElementById('eq-preset-select') || {}).value || 'flat',
+            eq_bands: readEqBands(),
+            surround_level: parseInt((document.getElementById('surround-level') || {}).value, 10) || 0,
         },
         ui: {
             language: document.getElementById('language-select').value,
@@ -1450,6 +1460,171 @@ async function installAppUpdate() {
 }
 
 /** Re-read the playback settings after they changed. */
+/* --------------------------------------------- 独占（应用内只让一个播放器出声） */
+
+/**
+ * 独占模式：任何一个媒体元素开始播放时，把别的媒体元素暂停。
+ *
+ * 浏览器内核拿不到 WASAPI / CoreAudio 的设备级独占（那是播放器进程自己才能做的
+ * 事），能做的是应用内互斥：音乐、B 站、YouTube、本地视频同时只响一个。在
+ * document 上捕获 ``play`` 事件（它不冒泡，但捕获阶段照样经过 document），
+ * 所有播放器都会被覆盖到，不用逐个接线。
+ */
+function initAudioFocus() {
+    document.addEventListener('play', (event) => {
+        const media = event.target;
+        if (!media || typeof media.pause !== 'function') return;
+        const playback = state.settings && state.settings.playback;
+        if (!playback || playback.exclusive_mode === 'off') return;
+        document.querySelectorAll('audio, video').forEach((other) => {
+            if (other === media || other.paused) return;
+            try { other.pause(); } catch (err) { /* 停不下就算了 */ }
+        });
+    }, true);
+}
+
+/* ------------------------------------------------------- 音效（均衡器 / 3D） */
+
+/** 当前生效的音效设置（从 state.settings.playback 里取）。 */
+function soundEffectSettings(playback) {
+    const p = playback || (state.settings && state.settings.playback) || {};
+    return {
+        eq_enabled: !!p.eq_enabled,
+        eq_bands: Array.isArray(p.eq_bands) ? p.eq_bands : [],
+        surround_level: Number(p.surround_level) || 0,
+    };
+}
+
+/** 画出 10 条频段滑块（只画一次，后面的更新只改值）。 */
+function renderEqBands() {
+    const box = document.getElementById('eq-bands');
+    if (!box || box.children.length || !window.AudioFx) return;
+    AudioFx.FREQUENCIES.forEach((freq, index) => {
+        const cell = document.createElement('label');
+        cell.className = 'eq-band';
+        const caption = document.createElement('span');
+        caption.className = 'eq-band-label';
+        caption.textContent = freq >= 1000 ? (freq / 1000) + 'k' : String(freq);
+        cell.appendChild(caption);
+        const input = document.createElement('input');
+        input.type = 'range';
+        input.min = '-12';
+        input.max = '12';
+        input.step = '1';
+        input.value = '0';
+        input.dataset.eqBand = String(index);
+        input.setAttribute('aria-label', caption.textContent + ' Hz');
+        cell.appendChild(input);
+        box.appendChild(cell);
+    });
+}
+
+/** 从滑块里读出 10 个 dB 值。 */
+function readEqBands() {
+    const box = document.getElementById('eq-bands');
+    const out = [];
+    for (let i = 0; i < 10; i += 1) {
+        const input = box ? box.querySelector('[data-eq-band="' + i + '"]') : null;
+        out.push(parseFloat(input ? input.value : '0') || 0);
+    }
+    return out;
+}
+
+function setEqBandInputs(bands) {
+    const list = Array.isArray(bands) ? bands : [];
+    const box = document.getElementById('eq-bands');
+    if (!box) return;
+    for (let i = 0; i < 10; i += 1) {
+        const input = box.querySelector('[data-eq-band="' + i + '"]');
+        if (input) input.value = String(Number(list[i]) || 0);
+    }
+}
+
+/** 设置弹窗打开时把存的音效值填进去。 */
+function fillSoundEffectsForm(playback) {
+    const p = playback || {};
+    renderEqBands();
+    const enabled = document.getElementById('eq-enabled-check');
+    if (enabled) enabled.checked = !!p.eq_enabled;
+    const preset = document.getElementById('eq-preset-select');
+    if (preset) preset.value = p.eq_preset || 'flat';
+    setEqBandInputs(p.eq_bands);
+    const surround = document.getElementById('surround-level');
+    if (surround) surround.value = String(Number(p.surround_level) || 0);
+    updateSurroundLabel();
+}
+
+function updateSurroundLabel() {
+    const surround = document.getElementById('surround-level');
+    const label = document.getElementById('surround-level-value');
+    if (label) label.textContent = (Number(surround ? surround.value : 0) || 0) + '%';
+}
+
+/** 把设置套到音效图上（开了效果才接音频元素）。 */
+function applySoundEffects(playback) {
+    if (!window.AudioFx) return;
+    const opts = soundEffectSettings(playback);
+    AudioFx.sync(audio, opts);
+    if (player.crossfadeAudio) AudioFx.sync(player.crossfadeAudio, opts);
+}
+
+/** 设置弹窗里动了控件：立即试听效果，保存才写盘。 */
+function previewSoundEffects() {
+    if (!window.AudioFx) return;
+    const opts = {
+        eq_enabled: !!((document.getElementById('eq-enabled-check') || {}).checked),
+        eq_bands: readEqBands(),
+        surround_level: parseInt((document.getElementById('surround-level') || {}).value, 10) || 0,
+    };
+    AudioFx.sync(audio, opts);
+    if (player.crossfadeAudio) AudioFx.sync(player.crossfadeAudio, opts);
+}
+
+/** 音效控件的监听器（只绑一次）。 */
+function bindSoundEffects() {
+    renderEqBands();
+    const box = document.getElementById('eq-bands');
+    if (box) {
+        box.addEventListener('input', (event) => {
+            if (!event.target || event.target.dataset.eqBand === undefined) return;
+            const preset = document.getElementById('eq-preset-select');
+            if (preset) preset.value = 'custom';
+            previewSoundEffects();
+        });
+    }
+    const enabled = document.getElementById('eq-enabled-check');
+    if (enabled) enabled.addEventListener('change', previewSoundEffects);
+    const preset = document.getElementById('eq-preset-select');
+    if (preset) {
+        preset.addEventListener('change', () => {
+            if (window.AudioFx) {
+                const bands = AudioFx.settingsFromPreset(preset.value, readEqBands());
+                if (preset.value !== 'custom') setEqBandInputs(bands);
+            }
+            previewSoundEffects();
+        });
+    }
+    const surround = document.getElementById('surround-level');
+    if (surround) {
+        surround.addEventListener('input', () => {
+            updateSurroundLabel();
+            previewSoundEffects();
+        });
+    }
+    const reset = document.getElementById('btn-eq-reset');
+    if (reset) {
+        reset.addEventListener('click', () => {
+            const check = document.getElementById('eq-enabled-check');
+            if (check) check.checked = false;
+            if (preset) preset.value = 'flat';
+            setEqBandInputs(new Array(10).fill(0));
+            if (surround) surround.value = '0';
+            updateSurroundLabel();
+            previewSoundEffects();
+        });
+    }
+}
+
 function applyPlaybackSettings() {
     const playback = state.settings && state.settings.playback;
     if (!playback) return;
@@ -1473,6 +1648,7 @@ function applyPlaybackSettings() {
     } else {
         clearSleepTimer();
     }
+    applySoundEffects(playback);
 }
 
 async function resetSettings() {
@@ -3069,6 +3245,13 @@ function upsertQueueItem(task) {
     }
 }
 
+/** yt-dlp 下载进度：后端 _call_js('onYoutubeDownloadProgress') 的入口。 */
+function onYoutubeDownloadProgress(payload) {
+    if (window.YouTubeUI && typeof YouTubeUI.onDownloadProgress === 'function') {
+        YouTubeUI.onDownloadProgress(payload);
+    }
+}
+
 /* ==================================================================== */
 /* player                                                               */
 /* ==================================================================== */
@@ -3119,6 +3302,9 @@ function showView(name) {
     if (name === 'youtube' && window.YouTubeUI) {
         YouTubeUI.enter();
     }
+    if (name === 'ao3' && window.Ao3UI) {
+        Ao3UI.enter();
+    }
     // 聚合搜索的筛选栏是按来源现生成的：第一次进来先把表拉好再画。
     if (name === 'search') {
         prepareCombinedFilters().then(() => renderCombinedFilterBar());
@@ -3147,6 +3333,7 @@ function currentSection(name) {
     if (name === 'bangumi') return 'bangumi';
     if (name === 'pixiv') return 'pixiv';
     if (name === 'youtube') return 'youtube';
+    if (name === 'ao3') return 'ao3';
     if (name === 'jjwxc') return 'jjwxc';
     if (name === 'home' || name === 'search') return name === 'search' ? 'search' : 'home';
     return 'netease';
@@ -5994,6 +6181,10 @@ async function loadCurrent(options) {
 
 async function playAudio() {
     try {
+        if (window.AudioFx) {
+            AudioFx.sync(audio, soundEffectSettings());
+            AudioFx.resume();
+        }
         await audio.play();
     } catch (err) {
         // WKWebView only allows audible autoplay after a gesture.
@@ -7756,6 +7947,7 @@ async function crossfadeTo(newSrc, autoplay) {
     nextAudio.src = newSrc;
     nextAudio.load();
     nextAudio.volume = 0;
+    if (window.AudioFx) AudioFx.sync(nextAudio, soundEffectSettings());
 
     // Wait for next audio to be ready
     await new Promise((resolve) => {
@@ -8978,6 +9170,7 @@ async function updateHomeCounts() {
     const biliLine = document.getElementById('home-count-bili');
     const bangumiLine = document.getElementById('home-count-bangumi');
     const youtubeLine = document.getElementById('home-count-youtube');
+    const ao3Line = document.getElementById('home-count-ao3');
     const foot = document.getElementById('home-foot');
     if (neteaseLine) {
         neteaseLine.textContent = '--';
@@ -8994,6 +9187,10 @@ async function updateHomeCounts() {
     if (youtubeLine) {
         youtubeLine.textContent = '--';
         youtubeLine.classList.remove('is-empty');
+    }
+    if (ao3Line) {
+        ao3Line.textContent = '--';
+        ao3Line.classList.remove('is-empty');
     }
     if (foot) foot.hidden = true;
     let failed = false;
@@ -9076,6 +9273,26 @@ async function updateHomeCounts() {
         }
     }
 
+    // AO3：只读本地收藏数，不发网络请求。
+    if (ao3Line) {
+        if (!bridgeHas('ao3_favorites')) {
+            ao3Line.classList.add('is-empty');
+        } else {
+            try {
+                const result = await state.api.ao3_favorites();
+                if (result && result.success) {
+                    ao3Line.textContent = t('ao3.fav_count', {
+                        count: Number(result.count || 0),
+                    });
+                } else {
+                    ao3Line.classList.add('is-empty');
+                }
+            } catch (err) {
+                ao3Line.classList.add('is-empty');
+            }
+        }
+    }
+
     if (failed && foot) foot.hidden = false;
 }
 
@@ -9131,6 +9348,17 @@ function openHomeEntry(entry, byKeyboard) {
             if (input) input.focus();
         } else {
             focusPageTitle('youtube-title');
+        }
+        return;
+    }
+    if (entry === 'ao3') {
+        showSection('ao3');
+        if (window.Ao3UI) Ao3UI.enter();
+        if (byKeyboard) {
+            const input = document.getElementById('ao3-search-input');
+            if (input) input.focus();
+        } else {
+            focusPageTitle('ao3-title');
         }
         return;
     }

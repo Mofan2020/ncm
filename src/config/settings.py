@@ -118,6 +118,13 @@ class PlaybackSettings:
     exclusive_mode: str = "off"
     #: Sleep timer duration in minutes (0 = disabled, persisted per session).
     sleep_timer_minutes: int = 0
+    #: 均衡器开关、预设名与 10 段增益（dB，-12..12）。频点见 AudioFx 的
+    #: FREQUENCIES（32 Hz 到 16 kHz）。预设是 custom 时以 eq_bands 为准。
+    eq_enabled: bool = False
+    eq_preset: str = "flat"
+    eq_bands: list[float] = field(default_factory=lambda: [0.0] * 10)
+    #: 3D 环绕强度（0-100，0 = 关）。
+    surround_level: int = 0
 
 
 @dataclass
@@ -304,6 +311,19 @@ class JjwxcSettings:
 
 
 @dataclass
+class Ao3Settings:
+    """AO3 的设置。
+
+    **不登录**，只读公开作品；收藏和镜像清单以外的状态都存本地
+    （``ao3.json``），不上云端。
+    """
+
+    #: 镜像清单（按顺序尝试）。空列表表示用代码里的默认清单
+    #: （官方站 + 官方备用域 + 三个第三方镜像）。
+    mirrors: list[str] = field(default_factory=list)
+
+
+@dataclass
 class UISettings:
     """UI-related settings."""
 
@@ -406,6 +426,7 @@ class AppSettings:
     bangumi: BangumiSettings = field(default_factory=BangumiSettings)
     pixiv: PixivSettings = field(default_factory=PixivSettings)
     jjwxc: JjwxcSettings = field(default_factory=JjwxcSettings)
+    ao3: Ao3Settings = field(default_factory=Ao3Settings)
     debug: bool = False
 
 
@@ -664,6 +685,7 @@ class Settings:
                 bangumi=BangumiSettings(**_filtered(BangumiSettings, raw.get("bangumi"))),
                 pixiv=PixivSettings(**_filtered(PixivSettings, raw.get("pixiv"))),
                 jjwxc=JjwxcSettings(**_filtered(JjwxcSettings, raw.get("jjwxc"))),
+                ao3=Ao3Settings(**_filtered(Ao3Settings, raw.get("ao3"))),
                 debug=bool(raw.get("debug", False)),
             )
             self._normalize()
@@ -729,9 +751,24 @@ class Settings:
         playback.crossfade_duration = self._clamp_float(playback.crossfade_duration, 0.0, 12.0, 0.0)
         playback.lyrics_scroll_idle_seconds = self._clamp_range(
             playback.lyrics_scroll_idle_seconds, 1, 30, 4)
-        if playback.exclusive_mode not in ("off", "wasapi", "coreaudio", "auto"):
-            playback.exclusive_mode = "off"
+        if playback.exclusive_mode not in ("off", "auto"):
+            # 旧值 wasapi / coreaudio 是设备级独占，浏览器内核做不到；
+            # 现在「独占」= 应用内互斥，把这些旧值收成 auto。
+            playback.exclusive_mode = (
+                "auto" if playback.exclusive_mode in ("wasapi", "coreaudio") else "off")
         playback.sleep_timer_minutes = self._clamp_range(playback.sleep_timer_minutes, 0, 720, 0)
+        playback.eq_enabled = _as_bool(playback.eq_enabled)
+        preset = str(playback.eq_preset or "flat").strip().lower()
+        playback.eq_preset = (preset if preset in (
+            "flat", "pop", "rock", "jazz", "classical", "bass", "vocal",
+            "electronic", "custom") else "flat")
+        raw_bands = playback.eq_bands if isinstance(playback.eq_bands, list) else []
+        bands: list[float] = []
+        for index in range(10):
+            value = raw_bands[index] if index < len(raw_bands) else 0.0
+            bands.append(self._clamp_float(value, -12.0, 12.0, 0.0))
+        playback.eq_bands = bands
+        playback.surround_level = self._clamp_range(playback.surround_level, 0, 100, 0)
 
         auth = self._data.auth
         if not isinstance(auth.device_cookies, dict):
@@ -852,6 +889,21 @@ class Settings:
         jjwxc.reader_line_height = self._clamp_float(jjwxc.reader_line_height,
                                                      1.2, 2.6, 1.9)
         jjwxc.reader_font_family = str(jjwxc.reader_font_family or "")[:80]
+        ao3 = self._data.ao3
+        cleaned_mirrors: list[str] = []
+        for entry in ao3.mirrors if isinstance(ao3.mirrors, list | tuple) else []:
+            text = str(entry or "").strip().rstrip("/")
+            if not text:
+                continue
+            if "://" not in text:
+                text = "https://" + text
+            if not text.startswith(("http://", "https://")) or len(text) > 200:
+                continue
+            if text not in cleaned_mirrors:
+                cleaned_mirrors.append(text)
+            if len(cleaned_mirrors) >= 20:
+                break
+        ao3.mirrors = cleaned_mirrors
 
     @staticmethod
     def _clamp_range(value: Any, low: int, high: int, fallback: int) -> int:
@@ -883,6 +935,8 @@ class Settings:
                 "pixiv": asdict(self._data.pixiv),
                 # 晋江的设置同理。
                 "jjwxc": asdict(self._data.jjwxc),
+                # AO3 的镜像清单；空了就用代码里的默认清单。
+                "ao3": asdict(self._data.ao3),
                 "debug": self._data.debug,
             }
             try:
@@ -926,6 +980,10 @@ class Settings:
     @property
     def jjwxc(self) -> JjwxcSettings:
         return self._data.jjwxc
+
+    @property
+    def ao3(self) -> Ao3Settings:
+        return self._data.ao3
 
     def local_playlists(self) -> LocalPlaylistSettings:
         return self._data.local_playlists
@@ -996,6 +1054,14 @@ class Settings:
         for key, value in kwargs.items():
             if hasattr(self._data.jjwxc, key):
                 setattr(self._data.jjwxc, key, value)
+        self._normalize()
+        self.save()
+
+    def update_ao3(self, **kwargs: Any) -> None:
+        """Store the AO3 settings (mirror list) and write them out."""
+        for key, value in kwargs.items():
+            if hasattr(self._data.ao3, key):
+                setattr(self._data.ao3, key, value)
         self._normalize()
         self.save()
 

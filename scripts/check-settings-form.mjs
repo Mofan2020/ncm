@@ -164,6 +164,10 @@ const code = [
     extract('setChecked'),
     extract('renderBiliDanmakuColors'),
     extract('fillSettingsForm'),
+    extract('fillSoundEffectsForm'),
+    extract('renderEqBands'),
+    extract('setEqBandInputs'),
+    extract('updateSurroundLabel'),
     'globalThis.__fillSettingsForm = fillSettingsForm;',
     'globalThis.__danmakuSizeOption = danmakuSizeOption;',
 ].join('\n');
@@ -356,7 +360,9 @@ const SAVE_READS = [
     'lyrics-translation-check', 'download-dir-input', 'priority-select',
     'online-quality-select', 'resume-playback-check', 'report-play-check',
     'show-translation-check', 'crossfade-duration', 'lyrics-scroll-idle',
-    'exclusive-mode-select', 'sleep-timer-select', 'bili-quality-select',
+    'exclusive-mode-select', 'sleep-timer-select',
+    'eq-enabled-check', 'eq-preset-select', 'eq-bands', 'surround-level',
+    'bili-quality-select',
     'bili-danmaku-check', 'bili-danmaku-size', 'bili-danmaku-opacity',
     'bili-danmaku-speed', 'bili-danmaku-display-area',
     'bili-danmaku-area-scroll', 'bili-danmaku-area-top',
@@ -395,7 +401,8 @@ elements.get('bili-hires-check').checked = true;
 
 vm.runInContext(
     extract('splitTagWords') + '\n' + extract('splitCommaList') + '\n' +
-    extract('splitNumberList') + '\n' + extract('saveSettings') +
+    extract('splitNumberList') + '\n' + extract('readEqBands') + '\n' +
+    extract('saveSettings') +
     '\nglobalThis.__saveSettings = saveSettings;',
     sandbox, { filename: appPath });
 
