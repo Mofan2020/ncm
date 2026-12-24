@@ -19,6 +19,7 @@ from src.core.ao3 import (
     leading_zero_bits,
     leading_zero_bits_hex,
     parse_challenge,
+    parse_chapter,
     parse_search,
     solve_pow,
 )
@@ -441,6 +442,77 @@ def test_chapter_rejects_bad_ids() -> None:
     assert bad_chapter["success"] is False
     assert bad_chapter["error"] == "章节 ID 无效"
     assert session.calls == []
+
+
+ANNOUNCEMENT = (
+    "AO3 is now up! No data has been deleted. Some features have been "
+    "temporarily disabled to allow us to bring the site back earlier than "
+    "the four-week mark."
+)
+
+
+def _banner_html(inner: str) -> str:
+    """整页壳子：页头挂着全站公告（里面也有 div.userstuff），正文在中间。"""
+    return (
+        "<!DOCTYPE html><html><body>"
+        "<header><div class=\"alert announcement group\" id=\"admin-banner\">"
+        "<div class=\"userstuff\"><p>" + ANNOUNCEMENT + "</p></div></div></header>"
+        "<div id=\"main\">" + inner + "</div></body></html>"
+    )
+
+
+def test_site_announcement_is_never_taken_as_chapter_text() -> None:
+    html = _banner_html(WORK_HTML.replace("<!DOCTYPE html>", "")
+                        .replace("<html lang=\"zh-CN\">", "")
+                        .replace("<head><title>雪落无声 - Archive of Our Own</title></head>", "")
+                        .replace("<body>", "").replace("</body>", "")
+                        .replace("</html>", ""))
+    out = parse_chapter(html)
+    assert "AO3 is now up" not in out["text"]
+    assert out["text"] == "雪落下来的时候，街上很安静。\n\n她站在路灯下等他。"
+    assert out["title"] == "第一章 初雪"
+
+
+def test_chapter_page_without_work_content_does_not_fall_back_to_the_banner() -> None:
+    """登录墙/受限页：没有章节区域，只有页头公告时应该报找不到正文。"""
+    html = _banner_html("<p>This work is only visible to logged-in users.</p>")
+    with pytest.raises(ValueError, match="未找到章节正文"):
+        parse_chapter(html)
+
+
+def test_work_page_with_only_a_preface_does_not_return_the_banner() -> None:
+    """有 #workskin 但没有 div.userstuff 正文时，不能退到页头的 userstuff。"""
+    inner = (
+        "<div id=\"workskin\"><div class=\"preface group\">"
+        "<h2 class=\"title heading\">标题</h2>"
+        "<div class=\"summary module\"><blockquote class=\"userstuff\">"
+        "<p>摘要不该当正文。</p></blockquote></div></div></div>"
+    )
+    html = _banner_html(inner)
+    with pytest.raises(ValueError, match="未找到章节正文"):
+        parse_chapter(html)
+
+
+def test_chapter_picks_body_inside_chapters_not_an_earlier_userstuff() -> None:
+    inner = (
+        "<div id=\"workskin\">"
+        "<div class=\"summary module\"><div class=\"userstuff module\">"
+        "<p>作品摘要</p></div></div>"
+        "<div id=\"chapters\"><div class=\"chapter\" id=\"chapter-1\">"
+        "<div class=\"userstuff module\" role=\"article\">"
+        "<p>真正的正文。</p></div></div></div></div>"
+    )
+    out = parse_chapter(_banner_html(inner))
+    assert out["text"] == "真正的正文。"
+
+
+def test_client_chapter_reports_missing_body_instead_of_the_banner() -> None:
+    html = _banner_html("<p>This work is only visible to logged-in users.</p>")
+    client, _ = _client(lambda *args: FakeResponse(html))
+    out = client.chapter(86916276, 9002)
+    assert out["success"] is False
+    assert "未找到章节正文" in out["error"]
+    assert "AO3 is now up" not in out["error"]
 
 
 # ---------------------------------------------------------------- mirrors

@@ -4523,3 +4523,18 @@ Bangumi 的规则源在客户端里显示「规则不能用：{detail}」（`ban
   以及 GuiBridge 无登录导出/导入、空数据仍拒绝导出）。
 - 未做：AO3 尚未接入聚合搜索（以后接）。AO3 与 YouTube 的「导出为 JSON」入口
   保持不变，`.ncmbk` 与它并存。
+
+## 2026-12-24 · AO3 章节正文解析收回到作品区域（v3.42.1）
+
+- 症状：读 AO3 章节时正文变成整站公告「AO3 is now up! / No data has been
+  deleted…」。原因是 AO3 的公告放在页头
+  `<div class="alert announcement group" id="admin-banner"><div class="userstuff">`，
+  而旧的 `parse_chapter` 在章节节点里找不到正文时，会退到
+  `//div[contains(@class,'userstuff')]` 搜整页；没有 `div.chapter` 的页面
+  （登录墙、受限作品、没有公开正文的作品、external work）会先命中公告那一个。
+- 修复：正文只在作品区域里找，先看 `#chapters`，没有再看 `#workskin`；
+  两处都没有就抛「未找到章节正文」，不再退回整页搜索。`container`
+  也不再退成 `doc`。标题同理只在容器 / 根节点里找。
+- 回归测试（`tests/test_ao3.py`）：带页头公告的整页壳子、受限页只有公告、
+  `#workskin` 里只有 preface 摘要、`#chapters` 前面有别的 userstuff、
+  以及 client 层返回「未找到章节正文」且不含公告字句。

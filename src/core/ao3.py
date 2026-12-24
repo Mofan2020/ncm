@@ -539,13 +539,26 @@ def parse_work(html_text: str) -> dict[str, Any]:
 def parse_chapter(
     html_text: str, work_id: Any = None, chapter_id: Any = None,
 ) -> dict[str, Any]:
-    """解析章节页（或作品页里的第一章），返回 ``{"title", "text"}``。"""
+    """解析章节页（或作品页里的第一章），返回 ``{"title", "text"}``。
+
+    正文只在作品区域里找：``#chapters``，没有就看作品皮肤 ``#workskin``。
+    页面顶部的站点公告 ``#admin-banner`` 里也有一个 ``div.userstuff``，
+    范围放宽到整页时会把「AO3 is now up!…」这种全站通知当成正文——受限作品
+    页、登录墙或者没有公开章节的作品页上就只剩那段通知。
+    """
     doc = _parse_html(html_text)
     if doc is None:
         raise ValueError("章节页内容不是有效 HTML")
 
-    chapter_nodes = doc.xpath(
-        "//div[contains(concat(' ', normalize-space(@class), ' '), ' chapter ')]"
+    chapters_root = doc.xpath("//div[@id='chapters']")
+    workskin_root = doc.xpath("//div[@id='workskin']")
+    root = chapters_root[0] if chapters_root else (
+        workskin_root[0] if workskin_root else None)
+    if root is None:
+        raise ValueError("未找到章节正文（可能需要登录，或该作品没有公开正文）")
+
+    chapter_nodes = root.xpath(
+        ".//div[contains(concat(' ', normalize-space(@class), ' '), ' chapter ')]"
     )
     container = None
     for node in chapter_nodes:
@@ -558,26 +571,19 @@ def parse_chapter(
     if container is None and chapter_nodes:
         container = chapter_nodes[0]
     if container is None:
-        container = doc
+        container = root
 
     body_nodes = container.xpath(
         ".//div[contains(concat(' ', normalize-space(@class), ' '), ' userstuff ')"
         " and not(ancestor::div[contains(concat(' ', normalize-space(@class), ' '), ' notes ')])]"
     )
     if not body_nodes:
-        body_nodes = doc.xpath(
-            "//div[@id='chapters']//div[contains(concat(' ', normalize-space(@class), ' '), ' userstuff ')]"
+        body_nodes = root.xpath(
+            ".//div[contains(concat(' ', normalize-space(@class), ' '), ' userstuff ')"
+            " and not(ancestor::div[contains(concat(' ', normalize-space(@class), ' '), ' notes ')])]"
         )
     if not body_nodes:
-        body_nodes = doc.xpath(
-            "//div[@id='workskin']//div[contains(concat(' ', normalize-space(@class), ' '), ' userstuff ')]"
-        )
-    if not body_nodes:
-        body_nodes = doc.xpath(
-            "//div[contains(concat(' ', normalize-space(@class), ' '), ' userstuff ')]"
-        )
-    if not body_nodes:
-        raise ValueError("未找到章节正文")
+        raise ValueError("未找到章节正文（可能需要登录，或该作品没有公开正文）")
 
     text = _block_text(body_nodes[0])
     if not text.strip():
@@ -588,9 +594,13 @@ def parse_chapter(
         ".//h3[contains(concat(' ', normalize-space(@class), ' '), ' title ')]"
     )
     if not title_nodes:
-        title_nodes = doc.xpath(
-            "//div[contains(concat(' ', normalize-space(@class), ' '), ' chapter ')]"
+        title_nodes = root.xpath(
+            ".//div[contains(concat(' ', normalize-space(@class), ' '), ' chapter ')]"
             "//h3[contains(concat(' ', normalize-space(@class), ' '), ' title ')]"
+        )
+    if not title_nodes:
+        title_nodes = doc.xpath(
+            "//h2[contains(concat(' ', normalize-space(@class), ' '), ' title ')]"
         )
     if title_nodes:
         title = _clean(title_nodes[0].text_content())
