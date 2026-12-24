@@ -22,6 +22,8 @@ const youtubeState = {
     comments: [],
     continuation: '',
     commentsLoading: false,
+    qualities: [],
+    downloading: false,
     bound: false,
 };
 
@@ -365,6 +367,112 @@ function ytClosePlayer() {
     if (typeof closeModal === 'function') closeModal('youtube-player-modal');
 }
 
+/* --------------------------------------------------------- download (yt-dlp) */
+
+/** Fill the quality dropdown: "best" first, then every height YouTube offers. */
+function ytRenderDownloadQuality(qualities) {
+    const select = ytEl('youtube-download-quality');
+    if (!select) return;
+    select.innerHTML = '';
+    const best = document.createElement('option');
+    best.value = '0';
+    best.textContent = t('youtube.download_best');
+    select.appendChild(best);
+    (qualities || []).forEach((entry) => {
+        const height = parseInt(entry && entry.height, 10) || 0;
+        if (!height) return;
+        const option = document.createElement('option');
+        option.value = String(height);
+        option.textContent = (entry.label || (height + 'p'));
+        select.appendChild(option);
+    });
+    select.value = '0';
+}
+
+/** Show one progress event (or the local "starting" state) in the modal. */
+function ytRenderDownloadProgress(payload) {
+    const row = ytEl('youtube-download-row');
+    const fill = ytEl('youtube-download-fill');
+    const status = ytEl('youtube-download-status');
+    const cancel = ytEl('btn-youtube-download-cancel');
+    if (!row || !status) return;
+    const p = payload || {};
+    const kind = String(p.status || 'downloading');
+    const percent = Math.max(0, Math.min(100, Number(p.progress) || 0));
+    row.hidden = false;
+    if (fill) fill.style.width = percent + '%';
+    if (cancel) cancel.hidden = !(kind === 'downloading' || kind === 'merging');
+    if (kind === 'downloading') {
+        const stage = p.stage === 'video' ? t('youtube.download_stage_video') : '';
+        const bytes = p.total
+            ? ' · ' + ytFmtCount(p.downloaded) + ' / ' + ytFmtCount(p.total)
+            : '';
+        status.textContent = (stage ? stage + ' ' : '') + Math.round(percent) + '%' + bytes;
+    } else if (kind === 'merging') {
+        status.textContent = t('youtube.download_merging');
+    } else if (kind === 'completed') {
+        status.textContent = t('youtube.download_done');
+        ytToast('success', t('youtube.download_done'));
+    } else if (kind === 'cancelled') {
+        status.textContent = t('youtube.download_cancelled');
+    } else if (kind === 'failed') {
+        status.textContent = p.message || t('youtube.download_failed');
+        ytToast('error', p.message || t('youtube.download_failed'));
+    }
+}
+
+/** The backend pushes every progress event through this global. */
+function onYoutubeDownloadProgress(payload) {
+    if (!payload) return;
+    ytRenderDownloadProgress(payload);
+    if (payload.status === 'completed' || payload.status === 'failed'
+        || payload.status === 'cancelled') {
+        youtubeState.downloading = false;
+    }
+}
+
+async function ytStartDownload() {
+    const detail = youtubeState.detail;
+    const api = ytApi();
+    if (!detail || !detail.id) return;
+    if (!api || typeof api.youtube_download !== 'function') {
+        ytToast('error', t('error.unknown'));
+        return;
+    }
+    if (youtubeState.downloading) return;
+    const select = ytEl('youtube-download-quality');
+    const quality = select ? (parseInt(select.value, 10) || 0) : 0;
+    youtubeState.downloading = true;
+    ytRenderDownloadProgress({ status: 'downloading', progress: 0 });
+    let result = null;
+    try {
+        result = await api.youtube_download(detail.id, quality, {
+            title: detail.title || '',
+        });
+    } catch (err) {
+        result = { success: false, message: String(err && err.message || err) };
+    }
+    youtubeState.downloading = false;
+    if (!result || !result.success) {
+        if (result && result.cancelled) {
+            ytRenderDownloadProgress({ status: 'cancelled' });
+        } else {
+            ytRenderDownloadProgress({
+                status: 'failed',
+                message: (result && result.message) || t('youtube.download_failed'),
+            });
+        }
+    }
+}
+
+async function ytCancelDownload() {
+    const api = ytApi();
+    if (!api || typeof api.youtube_cancel_download !== 'function') return;
+    try {
+        await api.youtube_cancel_download('');
+    } catch (err) { /* the running call reports its own outcome */ }
+}
+
 function ytRenderPlayerMeta(video, item) {
     const name = ytEl('youtube-video-name');
     const meta = ytEl('youtube-player-meta');
@@ -428,6 +536,10 @@ async function ytOpenVideo(item) {
     const stream = result.stream || {};
     youtubeState.detail = Object.assign({}, youtubeState.detail, video);
     youtubeState.detailFavorite = !!video.favorite;
+    youtubeState.qualities = Array.isArray(result.qualities) ? result.qualities : [];
+    ytRenderDownloadQuality(youtubeState.qualities);
+    const downloadRow = ytEl('youtube-download-row');
+    if (downloadRow) downloadRow.hidden = true;
     ytRenderPlayerMeta(youtubeState.detail, item);
     ytUpdateDetailFavoriteButton();
     const videoEl = ytEl('youtube-video');
@@ -521,6 +633,10 @@ const YouTubeUI = {
         if (commentsMore) {
             commentsMore.addEventListener('click', () => ytLoadComments(true));
         }
+        const downloadButton = ytEl('btn-youtube-download');
+        if (downloadButton) downloadButton.addEventListener('click', () => ytStartDownload());
+        const downloadCancel = ytEl('btn-youtube-download-cancel');
+        if (downloadCancel) downloadCancel.addEventListener('click', () => ytCancelDownload());
         const favButton = ytEl('btn-youtube-video-favorite');
         if (favButton) {
             favButton.addEventListener('click', async () => {

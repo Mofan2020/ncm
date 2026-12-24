@@ -1711,6 +1711,15 @@
     "import_done": "导入了 {added} 个收藏",
     "export_failed": "导出失败",
     "import_failed": "导入失败",
-    "rate_limited": "YouTube 请求太频繁：每 5 分钟最多 4 次，请稍后再试"
+    "rate_limited": "YouTube 请求太频繁：每 5 分钟最多 4 次，请稍后再试",
+    "download": "下载",
+    "cancel_download": "取消下载",
+    "download_quality": "下载清晰度",
+    "download_best": "最佳画质",
+    "download_stage_video": "视频",
+    "download_merging": "正在合并音视频…",
+    "download_done": "下载完成",
+    "download_cancelled": "下载已取消",
+    "download_failed": "下载失败"
   }
 }

@@ -131,6 +131,9 @@ for (const [id, tag] of [
     ['youtube-comments-state', 'div'], ['btn-youtube-comments-more', 'button'],
     ['btn-youtube-export', 'button'], ['btn-youtube-import', 'button'],
     ['btn-youtube-back', 'button'], ['youtube-title', 'h1'],
+    ['youtube-download-quality', 'select'], ['btn-youtube-download', 'button'],
+    ['btn-youtube-download-cancel', 'button'], ['youtube-download-row', 'div'],
+    ['youtube-download-fill', 'div'], ['youtube-download-status', 'div'],
 ]) {
     el(id, tag);
 }
@@ -167,7 +170,8 @@ const document = {
     },
 };
 
-const calls = {search: [], video: [], comments: [], favorite: [], export: 0, import: 0};
+const calls = {search: [], video: [], comments: [], favorite: [], export: 0, import: 0,
+    download: [], cancel: []};
 const state = {
     api: {
         youtube_search: async (word, page) => {
@@ -190,6 +194,7 @@ const state = {
                 video: {id, title: 'Never Gonna Give You Up', author: 'Rick Astley',
                         duration: 213, views: 1200000, favorite: false},
                 stream: {url: 'http://127.0.0.1:9/m/token/yt?u=abc', available: true},
+                qualities: [{label: '1080p', height: 1080}, {label: '720p', height: 720}],
             };
         },
         youtube_comments: async (id, continuation) => {
@@ -222,6 +227,18 @@ const state = {
         youtube_import_favorites: async () => {
             calls.import += 1;
             return {success: true, added: 1, count: 2};
+        },
+        youtube_download: async (id, quality, meta) => {
+            calls.download.push([id, quality, meta]);
+            sandbox.onYoutubeDownloadProgress({
+                status: 'downloading', progress: 40, downloaded: 40, total: 100,
+            });
+            sandbox.onYoutubeDownloadProgress({status: 'completed', progress: 100});
+            return {success: true, path: '/tmp/out.mp4'};
+        },
+        youtube_cancel_download: async (id) => {
+            calls.cancel.push(id);
+            return {success: true, cancelled: true};
         },
     },
 };
@@ -306,6 +323,34 @@ function tick() {
     check('favorite can be toggled from the player',
         calls.favorite.length === 2 && calls.favorite[1][1] === true,
         JSON.stringify(calls.favorite));
+
+    // ---- download controls in the player modal -------------------------
+    const qualitySelect = el('youtube-download-quality');
+    check('quality dropdown lists best then YouTube heights',
+        qualitySelect.children.length === 3
+        && qualitySelect.children[0].value === '0'
+        && qualitySelect.children[1].value === '1080'
+        && qualitySelect.children[2].value === '720',
+        JSON.stringify(qualitySelect.children.map((o) => o.value)));
+    qualitySelect.value = '720';
+    el('btn-youtube-download').dispatch('click');
+    await tick();
+    await tick();
+    check('download asks the bridge with the chosen height',
+        calls.download.length === 1 && calls.download[0][0] === 'dQw4w9WgXcQ'
+        && calls.download[0][1] === 720
+        && calls.download[0][2].title === 'Never Gonna Give You Up',
+        JSON.stringify(calls.download));
+    check('download progress is rendered and finishes',
+        el('youtube-download-row').hidden === false
+        && el('youtube-download-fill').style.width === '100%'
+        && el('youtube-download-status').textContent === 'youtube.download_done',
+        `${el('youtube-download-row').hidden} ${el('youtube-download-fill').style.width} `
+        + el('youtube-download-status').textContent);
+    el('btn-youtube-download-cancel').dispatch('click');
+    await tick();
+    check('cancel download calls the bridge', calls.cancel.length === 1,
+        JSON.stringify(calls.cancel));
 
     favTab.dispatch('click');
     await tick();

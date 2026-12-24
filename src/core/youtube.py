@@ -1,12 +1,14 @@
 """YouTube 的公开接口封装：搜索、视频详情、评论。
 
-不发任何写请求：不点赞、不评论、不订阅、不写观看历史，也不登录。只用两个
-不需要 cookie 的 InnerTube 客户端：
+不发任何写请求：不点赞、不评论、不订阅、不写观看历史，也不登录。
 
-* ``WEB`` 用来搜索、翻下一页、取评论（评论在 ``next`` 的 continuation 里）；
-* ``ANDROID`` 用来取视频信息和播放地址。Android 客户端返回一条带声音的
-  ``video/mp4``（360p，itag 18）直链，恰好是网页 ``<video>`` 能直接放的；
-  更高分辨率的自适应流没有直链，不去追。
+* ``WEB`` InnerTube 客户端用来搜索、翻下一页、取评论（评论在 ``next`` 的
+  continuation 里）；
+* **播放地址与格式表交给 yt-dlp 解析**（只取信息，不下载）。YouTube 已经
+  不再稳定地给 ANDROID 客户端返回带声音的 muxed 直链（2026-12 实测多数
+  视频没有），yt-dlp 会挑当下仍可用的客户端、处理 n 签名，取出 muxed 的
+  360p MP4 与各清晰度的自适应流。播放走 muxed 直链；下载由
+  :mod:`src.core.youtube_download` 用同一张格式表合并音视频。
 
 **测试和开发都别打真实 YouTube**：用假 session 喂下面解析用的固定样本，
 免得短时间一串请求把出口 IP 弄进风控。真实请求只在用户点页面时发生。
@@ -76,9 +78,6 @@ _WEB_UA = (
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
     "(KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
 )
-#: Android 客户端的 UA 和版本。player 请求用这一套，不需要 PO token/JS。
-_ANDROID_UA = "com.google.android.youtube/21.26.364 (Linux; U; Android 11) gzip"
-_ANDROID_VERSION = "21.26.364"
 _WEB_VERSION = "2.20261217.00.00"
 
 _VIDEO_ID = re.compile(r"^[A-Za-z0-9_-]{6,20}$")
@@ -179,6 +178,39 @@ def _reload_items(response: dict[str, Any]) -> list[Any]:
     return items
 
 
+def _has_video(fmt: dict[str, Any]) -> bool:
+    """A format that carries a picture (``vcodec: "none"`` is audio-only)."""
+    codec = str(fmt.get("vcodec") or "")
+    return bool(codec) and codec != "none"
+
+
+def _has_audio(fmt: dict[str, Any]) -> bool:
+    codec = str(fmt.get("acodec") or "")
+    return bool(codec) and codec != "none"
+
+
+def _is_direct(fmt: dict[str, Any]) -> bool:
+    """A plain http(s) URL the loopback proxy can pull (not HLS/DASH)."""
+    return str(fmt.get("protocol") or "").startswith("http")
+
+
+def _clean_extract_error(exc: Exception) -> str:
+    """把 yt-dlp 的 ``DownloadError`` 收成一句能放在界面上的话。"""
+    text = str(exc).strip()
+    if text.startswith("ERROR: "):
+        text = text[len("ERROR: "):]
+    lower = text.lower()
+    if "sign in to confirm" in lower or "not a bot" in lower:
+        return "YouTube 要求先通过人机验证，请稍后再试"
+    if "video unavailable" in lower:
+        return "视频不可用"
+    if "private video" in lower:
+        return "这是私享视频"
+    if "members-only" in lower or "join this channel" in lower:
+        return "这是频道会员专属视频"
+    return text[:200] or "读取视频失败"
+
+
 class YouTubeClient:
     """无账号的 YouTube 只读客户端。"""
 
@@ -210,22 +242,7 @@ class YouTubeClient:
             }
         }
 
-    def _android_context(self) -> dict[str, Any]:
-        return {
-            "client": {
-                "clientName": "ANDROID",
-                "clientVersion": _ANDROID_VERSION,
-                "androidSdkVersion": 30,
-                "userAgent": _ANDROID_UA,
-                "osName": "Android",
-                "osVersion": "11",
-                "hl": "en",
-                "gl": "US",
-            }
-        }
-
-    def _post(self, endpoint: str, payload: dict[str, Any], *,
-              android: bool = False) -> dict[str, Any] | None:
+    def _post(self, endpoint: str, payload: dict[str, Any]) -> dict[str, Any] | None:
         self.last_error = ""
         self.last_error_key = ""
         wait = self._limiter.acquire()
@@ -238,15 +255,10 @@ class YouTubeClient:
             log.warning("youtube rate limit reached; next request in %ss", seconds)
             return None
         headers = {
-            "User-Agent": _ANDROID_UA if android else _WEB_UA,
+            "User-Agent": _WEB_UA,
             "Content-Type": "application/json",
             "Accept-Language": "en-US,en;q=0.9",
         }
-        if android:
-            headers.update({
-                "X-YouTube-Client-Name": "3",
-                "X-YouTube-Client-Version": _ANDROID_VERSION,
-            })
         url = f"{_API}/{endpoint}?prettyPrint=false"
         try:
             response = self._session.post(
@@ -357,80 +369,114 @@ class YouTubeClient:
         }
 
     # ----------------------------------------------------------------- video
-    def video(self, video_id: str) -> dict[str, Any]:
-        """视频信息 + 一条可直放的带声音 MP4 直链。
+    def _extract_info(self, video_id: str) -> dict[str, Any] | None:
+        """用 yt-dlp 取一条视频的元数据与格式表（只取信息，不下载）。
 
-        只认带 ``url``、不是 storyboard 的 muxed 格式；自适应流在这里没有
-        URL（要 PO token），所以不给用户一个放不出来的假选择。
+        yt-dlp 的导入放在函数里：只有打开视频时才需要它，搜索和评论不碰。
+        测试里把整个方法换掉，就能离线喂一份 ``info`` 字典。
+        """
+        import yt_dlp
+
+        options = {
+            "quiet": True,
+            "no_warnings": True,
+            "skip_download": True,
+            "noplaylist": True,
+            "socket_timeout": self._timeout,
+        }
+        url = f"{YOUTUBE_BASE}/watch?v={video_id}"
+        try:
+            with yt_dlp.YoutubeDL(options) as ydl:
+                info = ydl.extract_info(url, download=False)
+        except Exception as exc:  # noqa: BLE001 - yt-dlp 的错误要变成一句话
+            self.last_error = _clean_extract_error(exc)
+            log.warning("youtube %s: extraction failed: %s", video_id, exc)
+            return None
+        if not isinstance(info, dict) or not info.get("formats"):
+            self.last_error = "YouTube 返回了意外的数据"
+            return None
+        return info
+
+    def video(self, video_id: str) -> dict[str, Any]:
+        """视频信息 + 一条可直放的带声音 MP4 直链 + 下载可选的清晰度。
+
+        播放只认带 ``url``、既有画面又有声音的直连格式（webview 的
+        ``<video>`` 放不了分轨流）；下载用的自适应流通过 ``qualities`` 告诉
+        前端有哪些清晰度可选，由下载器合并音视频。
         """
         vid = str(video_id or "").strip()
         if not _VIDEO_ID.match(vid):
             return {"success": False, "error": "视频编号不正确"}
-        data = self._post("player", {
-            "context": self._android_context(),
-            "videoId": vid,
-            "contentCheckOk": True,
-            "racyCheckOk": True,
-        }, android=True)
-        if data is None:
+        wait = self._limiter.acquire()
+        if wait > 0:
+            seconds = max(1, int(wait + 0.999))
+            self.last_error_key = "youtube.rate_limited"
+            self.last_error = (
+                f"YouTube 请求过于频繁：每 5 分钟最多 {RATE_LIMIT_MAX} 次，"
+                f"请在 {seconds} 秒后再试")
+            return {"success": False, "error": self.last_error,
+                    "error_key": self.last_error_key}
+
+        info = self._extract_info(vid)
+        if info is None:
             return {"success": False, "error": self.last_error or "读取视频失败",
                     "error_key": self.last_error_key}
 
-        playability = data.get("playabilityStatus")
-        status = str((playability or {}).get("status") or "")
-        if status and status != "OK":
-            reason = str((playability or {}).get("reason") or status)
-            return {"success": False, "error": reason}
-
-        streaming = data.get("streamingData")
-        formats = streaming.get("formats") if isinstance(streaming, dict) else None
-        candidates: list[dict[str, Any]] = []
-        if isinstance(formats, list):
-            for item in formats:
-                if not isinstance(item, dict) or not item.get("url"):
-                    continue
-                mime = str(item.get("mimeType") or "")
-                if "video/mp4" not in mime or "avc1" not in mime:
-                    continue
-                if "mp4a" not in mime:
-                    continue
-                candidates.append(item)
-        if not candidates:
+        formats = [item for item in (info.get("formats") or [])
+                   if isinstance(item, dict) and item.get("url") and _is_direct(item)]
+        muxed = [item for item in formats if _has_video(item) and _has_audio(item)]
+        if not muxed:
             return {"success": False, "error": "这个视频没有可直接播放的带声音格式"}
-        candidates.sort(key=lambda item: (
-            int(item.get("height") or 0), int(item.get("bitrate") or 0)), reverse=True)
-        chosen = candidates[0]
-        details = data.get("videoDetails")
-        details = details if isinstance(details, dict) else {}
+        muxed.sort(key=lambda item: (
+            int(item.get("height") or 0),
+            int(item.get("tbr") or 0),
+            int(item.get("filesize") or item.get("filesize_approx") or 0)), reverse=True)
+        chosen = muxed[0]
+
+        details = info
+        title = str(details.get("title") or "")
+        author = str(details.get("uploader") or details.get("channel") or "")
+        channel_id = str(details.get("channel_id") or "")
+        description = str(details.get("description") or "")
+        thumbnail = str(details.get("thumbnail") or f"https://i.ytimg.com/vi/{vid}/hqdefault.jpg")
         duration = 0
         try:
-            duration = int(details.get("lengthSeconds") or 0)
+            duration = int(float(details.get("duration") or 0))
         except (TypeError, ValueError):
             duration = 0
-        views = details.get("viewCount")
+        views = details.get("view_count")
         try:
             views = int(views) if views is not None else 0
         except (TypeError, ValueError):
             views = 0
+
+        # 下载可选的清晰度：所有带画面的直连格式的高度，去重、降序。
+        heights = sorted({int(item.get("height") or 0) for item in formats
+                          if _has_video(item) and item.get("height")}, reverse=True)
+        qualities = [{"label": f"{height}p", "height": height} for height in heights[:8]]
+
         video = {
             "id": vid,
-            "title": str(details.get("title") or ""),
-            "author": str(details.get("author") or ""),
-            "channel_id": str(details.get("channelId") or ""),
+            "title": title,
+            "author": author,
+            "channel_id": channel_id,
             "duration": duration,
             "views": views,
-            "thumbnail": f"https://i.ytimg.com/vi/{vid}/hqdefault.jpg",
-            "description": str(details.get("shortDescription") or ""),
+            "thumbnail": thumbnail,
+            "description": description,
         }
         stream = {
             "url": str(chosen.get("url") or ""),
-            "mime": str(chosen.get("mimeType") or "video/mp4"),
+            "mime": "video/mp4",
             "width": int(chosen.get("width") or 0),
             "height": int(chosen.get("height") or 0),
-            "quality_label": str(chosen.get("qualityLabel") or ""),
-            "bitrate": int(chosen.get("bitrate") or 0),
+            "quality_label": str(chosen.get("height") or ""),
+            "bitrate": int(chosen.get("tbr") or 0),
         }
-        return {"success": True, "video": video, "stream": stream}
+        if stream["quality_label"]:
+            stream["quality_label"] = f"{stream['quality_label']}p"
+        return {"success": True, "video": video, "stream": stream,
+                "qualities": qualities}
 
     # --------------------------------------------------------------- comments
     def _comments_first_token(self, video_id: str) -> tuple[str, str]:

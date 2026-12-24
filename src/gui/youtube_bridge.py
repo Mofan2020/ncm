@@ -1,10 +1,14 @@
-"""YouTube 的界面桥：搜索、详情、评论、本地收藏。"""
+"""YouTube 的界面桥：搜索、详情、评论、本地收藏、下载。"""
 from __future__ import annotations
 
 import logging
+import threading
+from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
 from src.core.youtube import YouTubeClient
+from src.core.youtube_download import YouTubeDownloader
 from src.core.youtube_store import YouTubeStore
 
 log = logging.getLogger(__name__)
@@ -21,6 +25,8 @@ class YouTubeBridge:
         self.client = client or YouTubeClient()
         self.store = store or YouTubeStore()
         self.media = media
+        self._download_cancel: threading.Event | None = None
+        self._download_lock = threading.Lock()
 
     def search(self, keyword: str, page: int = 1) -> dict[str, Any]:
         result = self.client.search(keyword, page=page)
@@ -52,7 +58,9 @@ class YouTubeBridge:
         stream["url"] = proxy or ""
         stream["available"] = bool(proxy)
         video["favorite"] = self.store.is_favorite(str(video.get("id") or video_id))
-        return {"success": True, "video": video, "stream": stream}
+        qualities = result.get("qualities")
+        return {"success": True, "video": video, "stream": stream,
+                "qualities": qualities if isinstance(qualities, list) else []}
 
     def comments(self, video_id: str, continuation: str = "") -> dict[str, Any]:
         return self.client.comments(video_id, continuation=continuation)
@@ -105,3 +113,42 @@ class YouTubeBridge:
                     "count": len(self.store.favorites())}
         return {"success": False, "error": "文件格式不正确", "added": 0,
                 "count": len(self.store.favorites())}
+
+    # ---------------------------------------------------------------- download
+    def download(self, video_id: str, *, quality: int = 0,
+                 meta: dict[str, Any] | None = None,
+                 download_dir: str = "",
+                 progress: Callable[[dict[str, Any]], None] | None = None) -> dict[str, Any]:
+        """Download one video through :class:`YouTubeDownloader`.
+
+        One download at a time: a second call while one is in flight is
+        refused instead of silently starting a parallel yt-dlp.
+        """
+        vid = str(video_id or "").strip()
+        if not vid:
+            return {"success": False, "message": "缺少视频编号"}
+        with self._download_lock:
+            if self._download_cancel is not None:
+                return {"success": False, "busy": True, "message": "已有下载在进行"}
+            cancel = threading.Event()
+            self._download_cancel = cancel
+        try:
+            title = str((meta or {}).get("title") or "")
+            directory = download_dir or str(Path.home() / "Downloads")
+            return YouTubeDownloader(directory).download(
+                vid, quality=int(quality or 0), on_progress=progress,
+                cancel=cancel, title=title)
+        finally:
+            with self._download_lock:
+                if self._download_cancel is cancel:
+                    self._download_cancel = None
+
+    def cancel_download(self, video_id: str = "") -> dict[str, Any]:
+        """Ask the running download to stop (its progress hook raises)."""
+        with self._download_lock:
+            cancel = self._download_cancel
+        if cancel is None:
+            return {"success": False, "cancelled": False,
+                    "message": "没有正在进行的下载"}
+        cancel.set()
+        return {"success": True, "cancelled": True}

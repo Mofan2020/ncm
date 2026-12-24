@@ -3234,6 +3234,19 @@ class GuiBridge:
                          continuation: str = "") -> dict[str, Any]:
         return self.youtube.comments(video_id, continuation=continuation)
 
+    def youtube_download(self, video_id: str = "", quality: int = 0,
+                         meta: dict[str, Any] | None = None) -> dict[str, Any]:
+        """把一条 YouTube 视频下载到下载目录（进度沿 ``onYoutubeDownloadProgress`` 推）。"""
+        return self.youtube.download(
+            video_id, quality=int(quality or 0), meta=meta or {},
+            download_dir=self._download_dir(),
+            progress=lambda payload: self._call_js("onYoutubeDownloadProgress", payload),
+        )
+
+    def youtube_cancel_download(self, video_id: str = "") -> dict[str, Any]:
+        """取消正在进行的 YouTube 下载。"""
+        return self.youtube.cancel_download(video_id)
+
     def youtube_favorites(self) -> dict[str, Any]:
         return self.youtube.favorites()
 

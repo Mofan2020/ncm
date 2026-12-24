@@ -1010,8 +1010,20 @@
                     </div>
                     <div class="bili-player-bar">
                         <span class="muted" id="youtube-player-status"></span>
+                        <select id="youtube-download-quality" class="btn btn-sm btn-secondary"
+                                data-i18n-title="youtube.download_quality"></select>
+                        <button id="btn-youtube-download" class="btn btn-sm btn-secondary"
+                                type="button" data-i18n="youtube.download"></button>
+                        <button id="btn-youtube-download-cancel" class="btn btn-sm btn-secondary"
+                                type="button" hidden data-i18n="youtube.cancel_download"></button>
                         <button id="btn-youtube-video-favorite" class="btn btn-sm btn-secondary"
                                 type="button"></button>
+                    </div>
+                    <div class="bili-download-row" id="youtube-download-row" hidden>
+                        <div class="bili-download-bar">
+                            <div class="bili-download-fill" id="youtube-download-fill"></div>
+                        </div>
+                        <div class="bili-download-meta" id="youtube-download-status"></div>
                     </div>
                     <div class="bili-detail">
                         <div class="bili-detail-stats" id="youtube-player-meta"></div>

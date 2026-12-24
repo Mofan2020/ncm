@@ -96,41 +96,49 @@ def _search_reply(token: str = "") -> dict[str, Any]:
     }}
 
 
-def _player_reply(status: str = "OK", *, only_adaptive: bool = False) -> dict[str, Any]:
-    formats = []
-    if not only_adaptive:
+def _video_info(*, muxed: bool = True, adaptive_only: bool = False,
+                hls_only: bool = False) -> dict[str, Any]:
+    """What yt-dlp's ``extract_info`` returns for one video (trimmed)."""
+    formats: list[dict[str, Any]] = []
+    if not adaptive_only:
         formats.append({
+            "format_id": "18", "ext": "mp4", "protocol": "https",
+            "vcodec": "avc1.42001E", "acodec": "mp4a.40.2",
+            "width": 640, "height": 360, "tbr": 500.0,
             "url": "https://rr1---sn.googlevideo.com/videoplayback?id=1",
-            "mimeType": 'video/mp4; codecs="avc1.42001E, mp4a.40.2"',
-            "width": 640, "height": 360, "qualityLabel": "360p",
-            "bitrate": 500000,
         })
         formats.append({
+            "format_id": "22", "ext": "mp4", "protocol": "https",
+            "vcodec": "avc1.64001F", "acodec": "mp4a.40.2",
+            "width": 1280, "height": 720, "tbr": 1500.0,
             "url": "https://rr2---sn.googlevideo.com/videoplayback?id=2",
-            "mimeType": 'video/mp4; codecs="avc1.42001E, mp4a.40.2"',
-            "width": 1280, "height": 720, "qualityLabel": "720p",
-            "bitrate": 1500000,
         })
-    adaptive = [{
+    formats.append({
+        "format_id": "137", "ext": "mp4", "protocol": "https",
+        "vcodec": "avc1.640028", "acodec": "none",
+        "width": 1920, "height": 1080, "tbr": 4000.0,
         "url": "https://rr3---sn.googlevideo.com/adaptive",
-        "mimeType": 'video/mp4; codecs="avc1.640028"',
-        "width": 1920, "height": 1080, "bitrate": 2000000,
-    }]
+    })
+    formats.append({
+        "format_id": "140", "ext": "m4a", "protocol": "https",
+        "vcodec": "none", "acodec": "mp4a.40.2",
+        "url": "https://rr4---sn.googlevideo.com/audio",
+    })
+    if hls_only:
+        formats.append({
+            "format_id": "95", "ext": "mp4", "protocol": "m3u8_native",
+            "vcodec": "avc1.42001E", "acodec": "mp4a.40.2",
+            "height": 480, "url": "https://manifest.googlevideo.com/api/manifest/hls",
+        })
     return {
-        "playabilityStatus": {"status": status, "reason": "Sign in required"},
-        "videoDetails": {
-            "videoId": "dQw4w9WgXcQ",
-            "title": "Never Gonna Give You Up",
-            "author": "Rick Astley",
-            "channelId": "UCuAXFkgsw1L7xaCfnd5JJOw",
-            "lengthSeconds": "213",
-            "viewCount": "1234567",
-            "shortDescription": "Official video",
-        },
-        "streamingData": {
-            "formats": formats,
-            "adaptiveFormats": adaptive,
-        },
+        "title": "Never Gonna Give You Up",
+        "uploader": "Rick Astley",
+        "channel_id": "UCuAXFkgsw1L7xaCfnd5JJOw",
+        "duration": 213,
+        "view_count": 1234567,
+        "thumbnail": "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg",
+        "description": "Official video",
+        "formats": formats,
     }
 
 
@@ -353,9 +361,22 @@ def test_parse_duration_formats():
 # -------------------------------------------------------------------- video
 
 
-def test_video_uses_the_android_client_and_prefers_the_best_muxed_mp4():
-    session = FakeSession({"player": [_player_reply()]})
-    client = YouTubeClient(session=session)
+def _stub_extract(client: YouTubeClient, info: dict[str, Any] | None,
+                  calls: list[str] | None = None) -> None:
+    """Replace yt-dlp with a canned ``info`` dict (no network)."""
+    def fake(video_id: str) -> dict[str, Any] | None:
+        if calls is not None:
+            calls.append(video_id)
+        if info is None:
+            client.last_error = "视频不可用"
+            return None
+        return info
+    client._extract_info = fake  # type: ignore[method-assign]
+
+
+def test_video_prefers_the_best_muxed_mp4_from_yt_dlp():
+    client = YouTubeClient(session=FakeSession({}))
+    _stub_extract(client, _video_info())
 
     result = client.video("dQw4w9WgXcQ")
 
@@ -364,45 +385,72 @@ def test_video_uses_the_android_client_and_prefers_the_best_muxed_mp4():
     assert result["video"]["duration"] == 213
     assert result["video"]["views"] == 1234567
     # The 720p muxed entry wins over 360p; the adaptive-only 1080p entry has
-    # no audio and must not be chosen.
+    # no sound and must not be chosen for playback.
     assert result["stream"]["height"] == 720
     assert result["stream"]["quality_label"] == "720p"
     assert result["stream"]["url"].startswith("https://rr2---sn.googlevideo.com/")
-    call = session.calls[0]
-    assert call["endpoint"] == "player"
-    assert call["json"]["context"]["client"]["clientName"] == "ANDROID"
-    assert call["headers"]["X-YouTube-Client-Name"] == "3"
-    assert "Cookie" not in call["headers"]
+    # Download choices: every height with a picture, de-duplicated, high to low.
+    assert [item["height"] for item in result["qualities"]] == [1080, 720, 360]
+
+
+def test_video_ignores_hls_manifests_for_playback():
+    client = YouTubeClient(session=FakeSession({}))
+    _stub_extract(client, _video_info(hls_only=True))
+
+    result = client.video("dQw4w9WgXcQ")
+
+    assert result["success"] is True
+    assert result["stream"]["height"] == 720
 
 
 def test_video_rejects_an_invalid_id_without_a_request():
-    session = FakeSession({})
-    client = YouTubeClient(session=session)
+    calls: list[str] = []
+    client = YouTubeClient(session=FakeSession({}))
+    _stub_extract(client, _video_info(), calls)
 
     result = client.video("../etc/passwd")
 
     assert result["success"] is False
-    assert session.calls == []
+    assert calls == []
 
 
-def test_video_reports_playability_failures():
-    session = FakeSession({"player": [_player_reply("LOGIN_REQUIRED")]})
-    client = YouTubeClient(session=session)
+def test_video_reports_extraction_failures():
+    client = YouTubeClient(session=FakeSession({}))
+    _stub_extract(client, None)
 
     result = client.video("dQw4w9WgXcQ")
 
     assert result["success"] is False
-    assert result["error"] == "Sign in required"
+    assert result["error"] == "视频不可用"
 
 
 def test_video_with_only_adaptive_streams_is_refused():
-    session = FakeSession({"player": [_player_reply(only_adaptive=True)]})
-    client = YouTubeClient(session=session)
+    client = YouTubeClient(session=FakeSession({}))
+    _stub_extract(client, _video_info(adaptive_only=True))
 
     result = client.video("dQw4w9WgXcQ")
 
     assert result["success"] is False
     assert "带声音" in result["error"]
+
+
+def test_video_counts_against_the_shared_rate_limit():
+    client = YouTubeClient(session=FakeSession({}),
+                           limiter=YouTubeRateLimiter(max_calls=1, window=300))
+    _stub_extract(client, _video_info())
+    assert client.video("dQw4w9WgXcQ")["success"] is True
+    second = client.video("dQw4w9WgXcQ")
+    assert second["success"] is False
+    assert second["error_key"] == "youtube.rate_limited"
+
+
+def test_extraction_error_messages_are_made_readable():
+    from src.core.youtube import _clean_extract_error
+
+    assert "人机验证" in _clean_extract_error(
+        Exception("ERROR: Sign in to confirm you're not a bot"))
+    assert _clean_extract_error(Exception("ERROR: Video unavailable")) == "视频不可用"
+    assert _clean_extract_error(Exception("ERROR: something odd happened")) == "something odd happened"
 
 
 # ----------------------------------------------------------------- comments
@@ -526,14 +574,12 @@ class ProxyMedia:
 
 
 def test_bridge_marks_favorites_and_proxies_the_stream(tmp_path):
-    session = FakeSession({
-        "search": [_search_reply("")],
-        "player": [_player_reply()],
-    })
+    session = FakeSession({"search": [_search_reply("")]})
+    client = YouTubeClient(session=session)
+    _stub_extract(client, _video_info())
     store = YouTubeStore(tmp_path / "youtube.json")
     store.set_favorite("dQw4w9WgXcQ", True, {"title": "Saved"})
-    bridge = YouTubeBridge(client=YouTubeClient(session=session),
-                           store=store, media=ProxyMedia())
+    bridge = YouTubeBridge(client=client, store=store, media=ProxyMedia())
 
     found = bridge.search("rick")
     assert found["results"][0]["favorite"] is True
@@ -543,11 +589,13 @@ def test_bridge_marks_favorites_and_proxies_the_stream(tmp_path):
     assert detail["video"]["favorite"] is True
     assert detail["stream"]["available"] is True
     assert detail["stream"]["url"].startswith("http://127.0.0.1:9999/m/token/yt?u=")
+    assert detail["qualities"][0]["height"] == 1080
 
 
 def test_bridge_without_media_marks_the_stream_unavailable(tmp_path):
-    session = FakeSession({"player": [_player_reply()]})
-    bridge = YouTubeBridge(client=YouTubeClient(session=session),
+    client = YouTubeClient(session=FakeSession({}))
+    _stub_extract(client, _video_info())
+    bridge = YouTubeBridge(client=client,
                            store=YouTubeStore(tmp_path / "youtube.json"))
 
     detail = bridge.video("dQw4w9WgXcQ")
@@ -562,3 +610,129 @@ def test_bridge_set_favorite_requires_an_id(tmp_path):
                            store=YouTubeStore(tmp_path / "youtube.json"))
 
     assert bridge.set_favorite("", True)["success"] is False
+
+
+# ------------------------------------------------------------------ download
+
+
+class _FakeYDL:
+    """Stands in for ``yt_dlp.YoutubeDL``: feeds hooks then returns an info dict."""
+
+    last_options: dict[str, Any] = {}
+    result_path = ""
+
+    def __init__(self, options: dict[str, Any]) -> None:
+        _FakeYDL.last_options = options
+        self.options = options
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
+
+    def extract_info(self, url, download=True):
+        for hook in self.options.get("progress_hooks") or []:
+            hook({"status": "downloading", "downloaded_bytes": 40, "total_bytes": 100,
+                  "filename": "part.webm",
+                  "info_dict": {"acodec": "none", "vcodec": "avc1"}})
+            hook({"status": "downloading", "downloaded_bytes": 100, "total_bytes": 100,
+                  "filename": "part.webm",
+                  "info_dict": {"acodec": "none", "vcodec": "avc1"}})
+            hook({"status": "finished", "filename": "part.webm"})
+        return {"id": "dQw4w9WgXcQ", "title": "Never Gonna Give You Up",
+                "requested_downloads": [{"filepath": _FakeYDL.result_path}]}
+
+
+def test_youtube_download_reports_progress_and_returns_the_path(monkeypatch, tmp_path):
+    import yt_dlp
+
+    from src.core.youtube_download import YouTubeDownloader
+
+    out = tmp_path / "Never Gonna Give You Up [dQw4w9WgXcQ].mp4"
+    out.write_bytes(b"x")
+    _FakeYDL.result_path = str(out)
+    monkeypatch.setattr(yt_dlp, "YoutubeDL", _FakeYDL)
+    events: list[dict[str, Any]] = []
+
+    result = YouTubeDownloader(tmp_path).download(
+        "dQw4w9WgXcQ", quality=720, on_progress=events.append, title="t")
+
+    assert result["success"] is True
+    assert result["path"] == str(out)
+    kinds = [event["status"] for event in events]
+    assert "downloading" in kinds and "merging" in kinds and kinds[-1] == "completed"
+    assert events[0]["stage"] == "video"
+    assert max(event.get("progress", 0) for event in events) == 100.0
+    options = _FakeYDL.last_options
+    assert "height<=720" in options["format"]
+    assert options["merge_output_format"] == "mp4"
+    assert options["noplaylist"] is True
+
+
+def test_youtube_download_without_ffmpeg_falls_back_to_a_single_file(monkeypatch, tmp_path):
+    import yt_dlp
+
+    from src.core import youtube_download
+    from src.core.youtube_download import YouTubeDownloader
+
+    _FakeYDL.result_path = str(tmp_path / "out.mp4")
+    monkeypatch.setattr(yt_dlp, "YoutubeDL", _FakeYDL)
+    monkeypatch.setattr(youtube_download, "find_ffmpeg", lambda: None)
+
+    YouTubeDownloader(tmp_path).download("dQw4w9WgXcQ")
+
+    options = _FakeYDL.last_options
+    assert "+" not in options["format"]
+    assert "ffmpeg_location" not in options
+
+
+def test_youtube_download_can_be_cancelled_from_the_hook(monkeypatch, tmp_path):
+    import threading
+
+    import yt_dlp
+
+    from src.core.youtube_download import YouTubeDownloader
+
+    cancel = threading.Event()
+
+    class _CancelYDL(_FakeYDL):
+        def extract_info(self, url, download=True):
+            cancel.set()
+            for hook in self.options.get("progress_hooks") or []:
+                hook({"status": "downloading", "downloaded_bytes": 1, "total_bytes": 100,
+                      "info_dict": {}})
+            return {}
+
+    monkeypatch.setattr(yt_dlp, "YoutubeDL", _CancelYDL)
+    result = YouTubeDownloader(tmp_path).download("dQw4w9WgXcQ", cancel=cancel)
+    assert result["success"] is False
+    assert result["cancelled"] is True
+    assert result["message"] == "下载已取消"
+
+
+def test_bridge_download_emits_progress_and_refuses_a_second_job(monkeypatch, tmp_path):
+    import threading
+
+    class _FakeDownloader:
+        def __init__(self, directory):
+            self.directory = directory
+
+        def download(self, video_id, **kwargs):
+            callback = kwargs.get("on_progress")
+            if callback:
+                callback({"status": "completed", "progress": 100, "path": "/tmp/a.mp4"})
+            return {"success": True, "path": "/tmp/a.mp4"}
+
+    monkeypatch.setattr("src.gui.youtube_bridge.YouTubeDownloader", _FakeDownloader)
+    bridge = YouTubeBridge(store=YouTubeStore(tmp_path / "youtube.json"))
+    events: list[dict[str, Any]] = []
+    result = bridge.download("dQw4w9WgXcQ", quality=720, download_dir=str(tmp_path),
+                             progress=events.append)
+    assert result["success"] is True
+    assert events[0]["status"] == "completed"
+    # a second concurrent job is refused while one is registered
+    bridge._download_cancel = threading.Event()
+    busy = bridge.download("dQw4w9WgXcQ", download_dir=str(tmp_path))
+    assert busy["success"] is False and busy.get("busy") is True
+    bridge._download_cancel = None
