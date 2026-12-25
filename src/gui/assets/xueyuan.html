@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Micro Xueyuan</title>
+<link rel="stylesheet" href="vendor/katex/katex.min.css">
 <style>
   :root {
     color-scheme: light dark;
@@ -176,19 +177,33 @@
   .reader .chapters button.active { background: color-mix(in srgb, var(--accent) 16%, transparent); color: var(--accent); font-weight: 600; }
   .reader .lesson { flex: 1; min-width: 0; }
   .badge-done { color: var(--ok); font-size: 11px; margin-left: 4px; }
-  .md { line-height: 1.75; font-size: 14px; }
-  .md h1 { font-size: 21px; margin: 0 0 12px; }
-  .md h2 { font-size: 17px; margin: 20px 0 8px; }
-  .md h3 { font-size: 15px; margin: 16px 0 6px; }
+  .md { line-height: 1.75; font-size: 14px; word-wrap: break-word; }
+  .md > *:first-child { margin-top: 0; }
+  .md > *:last-child { margin-bottom: 0; }
+  .md h1 { font-size: 21px; margin: 1.4em 0 10px; line-height: 1.3; }
+  .md h2 { font-size: 17px; margin: 1.3em 0 8px; line-height: 1.35; padding-bottom: 4px; border-bottom: 1px solid var(--stroke); }
+  .md h3 { font-size: 15px; margin: 1.2em 0 6px; }
   .md p { margin: 0 0 10px; }
   .md ul, .md ol { margin: 0 0 10px; padding-left: 22px; }
+  .md li { margin: 3px 0; }
   .md code { font-family: ui-monospace, Menlo, monospace; font-size: 12.5px; background: var(--chip); padding: 1px 5px; border-radius: 5px; }
-  .md pre { background: var(--chip); padding: 12px; border-radius: 10px; overflow-x: auto; }
+  .md pre { background: var(--chip); padding: 12px; border-radius: 10px; overflow-x: auto; line-height: 1.55; }
   .md pre code { background: transparent; padding: 0; }
-  .md blockquote { margin: 0 0 10px; padding: 6px 12px; border-left: 3px solid var(--stroke-strong); color: var(--muted); }
-  .md img { max-width: 100%; border-radius: 10px; }
-  .md table { border-collapse: collapse; margin-bottom: 10px; }
-  .md td, .md th { border: 1px solid var(--stroke); padding: 5px 9px; font-size: 13px; }
+  .md blockquote { margin: 0 0 10px; padding: 6px 12px; border-left: 3px solid var(--accent); border-radius: 0 8px 8px 0; background: var(--chip); color: var(--muted); }
+  .md img { max-width: 100%; border-radius: 10px; margin: 6px 0; cursor: zoom-in; }
+  .md svg { max-width: 100%; height: auto; }
+  .md table { display: block; width: 100%; border-collapse: collapse; margin-bottom: 12px; overflow-x: auto; font-size: 13px; }
+  .md td, .md th { border: 1px solid var(--stroke); padding: 7px 11px; text-align: left; }
+  .md th { background: var(--chip); font-weight: 600; }
+  .md a { color: var(--accent); }
+  .md hr { margin: 1.6em 0; border: none; border-top: 1px solid var(--stroke); }
+  .md .katex-display { overflow-x: auto; overflow-y: hidden; padding: 5px 0; }
+  .md .math-block { margin: 1.2em 0; overflow-x: auto; overflow-y: hidden; }
+  .md .mermaid { margin: 1.2em 0; padding: 18px; border: 1px solid var(--stroke); border-radius: 12px; background: var(--chip); text-align: center; overflow-x: auto; }
+  .md .mermaid[data-processed="true"] { border-color: transparent; background: transparent; }
+  .md .table-scroll { margin-bottom: 10px; }
+  .md.md-inline { display: inline; }
+  .md.md-inline p { display: inline; margin: 0; }
   /* quiz */
   .question-card { margin-bottom: 12px; }
   .option-row { display: flex; align-items: flex-start; gap: 8px; padding: 9px 11px; border-radius: 10px; background: var(--chip); cursor: pointer; margin-bottom: 6px; }
@@ -253,6 +268,9 @@
 </div>
 <div class="toast" id="xy-toast"></div>
 <div id="xy-modal-root"></div>
+<script src="vendor/markdown-it.min.js"></script>
+<script src="vendor/katex/katex.min.js"></script>
+<script src="vendor/katex/auto-render.min.js"></script>
 <script src="xueyuan.js"></script>
 </body>
 </html>

@@ -430,92 +430,156 @@
     } catch (err) { toast(err.message || String(err), 'error'); }
   }
 
-  // ---- Markdown 渲染（离线课程与题目内容） ---------------------------------
+  // ---- Markdown 渲染（与星空学园站点同一套：markdown-it + KaTeX + Mermaid） ----
 
-  function mdInline(text) {
-    let s = esc(text);
-    const codes = [];
-    s = s.replace(/`([^`]+)`/g, function (m, code) { codes.push('<code>' + code + '</code>'); return '\u0000C' + (codes.length - 1) + '\u0000'; });
-    s = s.replace(/!\[([^\]]*)\]\(([^)\s]+)\)/g, function (m, alt, src) { return '<img alt="' + alt + '" src="' + src + '">'; });
-    s = s.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, function (m, label, href) { return '<a href="' + href + '" target="_blank" rel="noopener">' + label + '</a>'; });
-    s = s.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
-    s = s.replace(/(^|[^*])\*([^*\n]+)\*/g, '$1<em>$2</em>');
-    s = s.replace(/\u0000C(\d+)\u0000/g, function (m, i) { return codes[Number(i)]; });
-    return s;
+  let mdRenderer = null;
+  let mermaidReady = null;
+
+  function getMarkdownRenderer() {
+    if (mdRenderer) return mdRenderer;
+    if (!window.markdownit) return null;
+    const md = window.markdownit({
+      html: true,
+      linkify: true,
+      breaks: true,
+      typographer: false,
+    });
+    // 代码块里标 mermaid：交给页面加载后统一跑 mermaid.run()
+    const defaultFence = md.renderer.rules.fence && md.renderer.rules.fence.bind(md.renderer.rules);
+    md.renderer.rules.fence = function (tokens, idx, options, env, self) {
+      const token = tokens[idx];
+      if (token.info.trim() === 'mermaid') {
+        return '<pre class="mermaid">' + md.utils.escapeHtml(token.content) + '</pre>';
+      }
+      return defaultFence ? defaultFence(tokens, idx, options, env, self) : self.renderToken(tokens, idx, options);
+    };
+    mdRenderer = md;
+    return md;
   }
 
   function renderMarkdown(md) {
-    const lines = splitLines(md);
-    let html = '';
-    let i = 0;
-    let listType = null;
-    const closeList = () => { if (listType) { html += '</' + listType + '>'; listType = null; } };
-    while (i < lines.length) {
-      const line = lines[i];
-      // code block
-      if (/^```/.test(line)) {
-        closeList();
-        const code = [];
-        i += 1;
-        while (i < lines.length && !/^```/.test(lines[i])) { code.push(lines[i]); i += 1; }
-        i += 1;
-        html += '<pre><code>' + esc(code.join('\n')) + '</code></pre>';
-        continue;
-      }
-      // table
-      if (/\|/.test(line) && i + 1 < lines.length && /^\s*\|?\s*:?-{2,}/.test(lines[i + 1])) {
-        closeList();
-        const cells = (row) => row.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map((c) => mdInline(c.trim()));
-        html += '<table><thead><tr>' + cells(line).map((c) => '<th>' + c + '</th>').join('') + '</tr></thead><tbody>';
-        i += 2;
-        while (i < lines.length && /\|/.test(lines[i]) && lines[i].trim()) {
-          html += '<tr>' + cells(lines[i]).map((c) => '<td>' + c + '</td>').join('') + '</tr>';
-          i += 1;
-        }
-        html += '</tbody></table>';
-        continue;
-      }
-      const heading = line.match(/^(#{1,4})\s+(.*)$/);
-      if (heading) {
-        closeList();
-        const level = heading[1].length;
-        html += '<h' + level + '>' + mdInline(heading[2]) + '</h' + level + '>';
-        i += 1;
-        continue;
-      }
-      if (/^\s*([-*+])\s+/.test(line)) {
-        if (listType !== 'ul') { closeList(); html += '<ul>'; listType = 'ul'; }
-        html += '<li>' + mdInline(line.replace(/^\s*[-*+]\s+/, '')) + '</li>';
-        i += 1;
-        continue;
-      }
-      if (/^\s*\d+\.\s+/.test(line)) {
-        if (listType !== 'ol') { closeList(); html += '<ol>'; listType = 'ol'; }
-        html += '<li>' + mdInline(line.replace(/^\s*\d+\.\s+/, '')) + '</li>';
-        i += 1;
-        continue;
-      }
-      if (/^>\s?/.test(line)) {
-        closeList();
-        const quote = [];
-        while (i < lines.length && /^>\s?/.test(lines[i])) { quote.push(lines[i].replace(/^>\s?/, '')); i += 1; }
-        html += '<blockquote>' + mdInline(quote.join(' ')) + '</blockquote>';
-        continue;
-      }
-      if (/^\s*(---|\*\*\*)\s*$/.test(line)) {
-        closeList(); html += '<hr>'; i += 1; continue;
-      }
-      if (!line.trim()) { closeList(); i += 1; continue; }
-      closeList();
-      const para = [line];
-      i += 1;
-      while (i < lines.length && lines[i].trim() && !/^(#{1,4}\s|```|>\s?|\s*[-*+]\s+|\s*\d+\.\s+)/.test(lines[i]) && !/\|/.test(lines[i])) {
-        para.push(lines[i]); i += 1;
-      }
-      html += '<p>' + mdInline(para.join('\n')).replace(/\n/g, '<br>') + '</p>';
+    const source0 = String(md == null ? '' : md);
+    const engine = getMarkdownRenderer();
+    if (!engine) return '<pre>' + esc(source0) + '</pre>';
+    // 块级公式先摘出来，否则 breaks:true 会把公式里的换行变成 <br>，KaTeX 匹配不上。
+    const mathBlocks = [];
+    const source = source0.replace(/\$\$([\s\S]+?)\$\$/g, function (match, formula) {
+      const id = 'MATHBLOCK' + mathBlocks.length + 'ENDTOKEN';
+      mathBlocks.push({ id: id, formula: String(formula).trim() });
+      return '\n\n<div class="math-block" data-math-id="' + id + '"></div>\n\n';
+    });
+    let html = engine.render(source);
+    for (const block of mathBlocks) {
+      const holder = '<div class="math-block" data-math-id="' + block.id + '">$$' + block.formula + '$$</div>';
+      // 用函数返回替换文本：字符串替换会把 $$ 当成特殊记号，结果只剩单个 $
+      html = html.replace(
+        new RegExp('<div class="math-block" data-math-id="' + block.id + '"></div>'),
+        function () { return holder; }
+      );
     }
-    closeList();
     return html;
+  }
+
+  function renderMarkdownInline(md) {
+    const source = String(md == null ? '' : md);
+    const engine = getMarkdownRenderer();
+    if (!engine) return esc(source);
+    return engine.renderInline(source);
+  }
+
+  function loadScriptOnce(src) {
+    return new Promise(function (resolve, reject) {
+      const existing = document.querySelector('script[src="' + src + '"]');
+      if (existing) {
+        if (existing.dataset && existing.dataset.loaded === '1') { resolve(); return; }
+        existing.addEventListener('load', function () { resolve(); }, { once: true });
+        existing.addEventListener('error', function () { reject(new Error('加载失败：' + src)); }, { once: true });
+        return;
+      }
+      const script = document.createElement('script');
+      script.src = src;
+      script.async = false;
+      script.addEventListener('load', function () {
+        if (script.dataset) script.dataset.loaded = '1';
+        resolve();
+      }, { once: true });
+      script.addEventListener('error', function () { reject(new Error('加载失败：' + src)); }, { once: true });
+      document.head.appendChild(script);
+    });
+  }
+
+  function ensureMermaid() {
+    if (window.mermaid) return Promise.resolve();
+    if (mermaidReady) return mermaidReady;
+    mermaidReady = loadScriptOnce('vendor/mermaid.min.js').then(function () {
+      if (window.mermaid) {
+        const dark = !!(window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+        window.mermaid.initialize({
+          startOnLoad: false,
+          theme: dark ? 'dark' : 'default',
+          securityLevel: 'loose',
+          fontFamily: '-apple-system, "PingFang SC", sans-serif',
+        });
+      }
+    });
+    return mermaidReady;
+  }
+
+  function enhanceMarkdown(root) {
+    if (!root) return;
+    // 图片包一层链接，点击可放大
+    root.querySelectorAll('.md img').forEach(function (img) {
+      if (img.closest && img.closest('a')) return;
+      const link = document.createElement('a');
+      link.href = img.src;
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      if (img.parentNode) img.parentNode.insertBefore(link, img);
+      link.appendChild(img);
+    });
+    // 外链新窗口打开
+    root.querySelectorAll('.md a[href^="http"]').forEach(function (a) {
+      a.target = '_blank';
+      a.rel = 'noopener noreferrer';
+    });
+    // 表格加横向滚动
+    root.querySelectorAll('.md table').forEach(function (table) {
+      if (table.parentNode && table.parentNode.classList && table.parentNode.classList.contains('table-scroll')) return;
+      const wrapper = document.createElement('div');
+      wrapper.className = 'table-scroll';
+      wrapper.style.overflowX = 'auto';
+      if (table.parentNode) table.parentNode.insertBefore(wrapper, table);
+      wrapper.appendChild(table);
+    });
+    // 公式：与站点相同的 KaTeX 配置
+    if (window.renderMathInElement) {
+      try {
+        window.renderMathInElement(root, {
+          delimiters: [
+            { left: '$$', right: '$$', display: true },
+            { left: '\[', right: '\]', display: true },
+            { left: '$', right: '$', display: false },
+            { left: '\(', right: '\)', display: false },
+          ],
+          throwOnError: false,
+          ignoredTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'],
+          ignoredClasses: ['mermaid'],
+        });
+      } catch (err) {
+        console.warn('KaTeX 渲染失败', err);
+      }
+    }
+    const mermaidNodes = root.querySelectorAll('.mermaid:not([data-processed])');
+    if (mermaidNodes.length) {
+      ensureMermaid().then(function () {
+        if (window.mermaid) return window.mermaid.run({ nodes: mermaidNodes });
+      }).catch(function (err) {
+        console.warn('Mermaid 渲染失败', err);
+        mermaidNodes.forEach(function (node) {
+          node.textContent = '图表渲染失败：' + (err && err.message ? err.message : '');
+        });
+      });
+    }
   }
 
   // ---- 视图：课程 -----------------------------------------------------------
@@ -566,7 +630,10 @@
     try {
       const payload = await call('download', 'course', slug);
       if (payload.success === false) { toast(payload.error || '下载失败', 'error'); return; }
-      applyPayload(payload);
+      // download 返回 {success, item, state}，state 才是完整站点状态；直接
+      // applyPayload(payload) 会把 configured/logged_in 一起冲掉，界面被踢回连接设置。
+      if (payload.state) applyPayload(payload.state);
+      await reloadOffline();
       toast('课程已下载', 'ok');
     } catch (err) { toast(err.message || String(err), 'error'); }
     finally { delete S.busy['course:' + slug]; render(); }
@@ -575,7 +642,8 @@
   async function courseRemove(slug) {
     try {
       const payload = await call('remove_download', 'course', slug);
-      if (payload.state) applyPayload(payload);
+      if (payload.state) applyPayload(payload.state);
+      await reloadOffline();
       toast('已从本地删除', 'ok');
       render();
     } catch (err) { toast(err.message || String(err), 'error'); }
@@ -728,7 +796,7 @@
     try {
       const payload = await call('download', 'bank', id);
       if (payload.success === false) { toast(payload.error || '下载失败', 'error'); return; }
-      applyPayload(payload);
+      if (payload.state) applyPayload(payload.state);
       toast('题库已下载', 'ok');
     } catch (err) { toast(err.message || String(err), 'error'); }
     finally { await reloadOffline(); render(); }
@@ -763,7 +831,7 @@
       return (q.options || []).map((opt) => `
         <label class="option-row">
           <input type="${inputType}" name="${namePrefix}-${qid}" value="${esc(opt.label)}">
-          <span><strong>${esc(opt.label)}.</strong> ${esc(opt.content_md || '')}</span>
+          <span><strong>${esc(opt.label)}.</strong> <span class="md md-inline">${renderMarkdownInline(opt.content_md || '')}</span></span>
         </label>`).join('');
     }
     if (type === 'judge') {
@@ -791,7 +859,7 @@
           const isCorrect = (res.correct_options || []).indexOf(String(opt.label)) >= 0;
           const isChosen = [].concat(res.user_answer || []).map(String).indexOf(String(opt.label)) >= 0;
           const cls = isCorrect ? ' correct' : (isChosen ? ' wrong' : '');
-          return `<div class="option-row${cls}"><span><strong>${esc(opt.label)}.</strong> ${esc(opt.content_md || '')}${isCorrect ? ' ✓' : ''}${isChosen && !isCorrect ? ' ✗' : ''}</span></div>`;
+          return `<div class="option-row${cls}"><span><strong>${esc(opt.label)}.</strong> <span class="md md-inline">${renderMarkdownInline(opt.content_md || '')}</span>${isCorrect ? ' ✓' : ''}${isChosen && !isCorrect ? ' ✗' : ''}</span></div>`;
         }).join('');
         const correct = res.correct === true ? '<span class="pill ok">正确</span>' : (res.correct === false ? '<span class="pill" style="color:var(--danger)">错误</span>' : '<span class="pill">主观题</span>');
         const detail = res.detail || {};
@@ -929,7 +997,7 @@
     try {
       const payload = await call('download', 'library', id);
       if (payload.success === false) { toast(payload.error || '下载失败', 'error'); return; }
-      applyPayload(payload);
+      if (payload.state) applyPayload(payload.state);
       toast('资料已下载', 'ok');
     } catch (err) { toast(err.message || String(err), 'error'); }
     finally { await reloadOffline(); render(); }
@@ -1001,7 +1069,7 @@
     try {
       const payload = await call('download', 'plugin', id);
       if (payload.success === false) { toast(payload.error || '下载失败', 'error'); return; }
-      applyPayload(payload);
+      if (payload.state) applyPayload(payload.state);
       toast('插件已下载', 'ok');
     } catch (err) { toast(err.message || String(err), 'error'); }
     finally { await reloadOffline(); render(); }
@@ -1666,6 +1734,7 @@
       case 'sync': content.innerHTML = viewSync(); break;
       default: S.view = 'overview'; content.innerHTML = viewOverview();
     }
+    enhanceMarkdown(content);
   }
 
   function render() {

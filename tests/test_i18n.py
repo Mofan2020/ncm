@@ -119,6 +119,9 @@ def test_every_key_the_front_end_uses_exists():
     for path in sorted(ASSETS_DIR.rglob("*")):
         if path.suffix not in (".js", ".html"):
             continue
+        # vendor/ 是第三方库（mermaid 等）的原样打包，里面的字符串不是界面文案
+        if "vendor" in path.parts:
+            continue
         text = path.read_text(encoding="utf-8", errors="replace")
         for key in set(KEY_LITERAL.findall(text)):
             if NOT_A_KEY.match(key) or key in flat:

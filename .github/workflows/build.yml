@@ -57,6 +57,7 @@ jobs:
           node scripts/check-card-size.mjs
           node scripts/check-bangumi-js.mjs
           node scripts/check-youtube-js.mjs
+          node scripts/check-xueyuan-hub.mjs
 
   # --------------------------------------------------------------- macOS
   build-macos:

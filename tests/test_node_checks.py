@@ -49,6 +49,7 @@ CHECKS = (
     ("check-youtube-js.mjs", "the YouTube page and its local favorites"),
     ("check-audio-fx.mjs", "the equalizer and 3D surround graph"),
     ("check-bili-live-errors.mjs", "live room error details in the UI"),
+    ("check-xueyuan-hub.mjs", "the Micro Xueyuan hub download state and Markdown engine"),
 )
 
 NODE = shutil.which("node")
