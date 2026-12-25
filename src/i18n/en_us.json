@@ -785,6 +785,7 @@
     "entry_search_desc": "One query, both sources",
     "entry_settings": "Settings",
     "entry_settings_desc": "Playback, download, appearance",
+    "entry_xueyuan_desc": "XueYuan: read online and keep an offline library",
     "offline": "You are offline",
     "partial_unavailable": "Some data unavailable",
     "subtitle": "Start from one place",
@@ -1797,5 +1798,9 @@
     "mirrors_saved": "Mirror list saved",
     "mirrors_reset_done": "Default mirrors restored",
     "mirrors_save_failed": "Could not save the mirror list"
+  },
+  "xueyuan": {
+    "open_failed": "Could not open the Micro Xueyuan window",
+    "title": "Micro Xueyuan"
   }
 }

@@ -11,6 +11,7 @@ import argparse
 import logging
 import logging.handlers
 import sys
+import threading
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parent
@@ -136,6 +137,7 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                         help="play a Bilibili video and write the current frame to PNG (opens a window)")
     parser.add_argument("--bvid", metavar="BVID", default="BV1Baxj61ESa",
                         help="the video --frame-dump plays (default: %(default)s)")
+    parser.add_argument("open_url", nargs="?", default=None, help=argparse.SUPPRESS)
     return parser.parse_args(argv)
 
 
@@ -615,6 +617,17 @@ def main(argv: list[str] | None = None) -> int:
     if args.frame_dump:
         return _frame_dump(args.frame_dump, args.bvid)
 
+    # ``skycmedia://`` 链接可能来自刚被系统拉起的第二个进程：先看有没有已经
+    # 开着的实例，有就把它转过去，自己退出，不抢用户已经开着的窗口。
+    open_url = str(args.open_url or "").strip()
+    if open_url.lower().startswith("skycmedia://"):
+        from src.core.xueyuan import forward_to_running_instance
+
+        if forward_to_running_instance(open_url):
+            return 0
+    else:
+        open_url = ""
+
     try:
         import webview
     except ImportError:
@@ -676,6 +689,16 @@ def main(argv: list[str] | None = None) -> int:
     except Exception as exc:  # pragma: no cover - port exhaustion / firewall
         log.warning("the media server could not start (%s); playback is disabled", exc)
     log.info("media server: %s", media.stats())
+
+    # Micro Xueyuan：Windows 上把 skycmedia:// 写进 HKCU；后台线程做自动同步；
+    # 实例文件让第二个进程/iOS 转发可以找到已经开着的那一份。
+    try:
+        from src.core.xueyuan import register_url_scheme_windows
+
+        register_url_scheme_windows()
+        bridge.xueyuan.start_background()
+    except Exception as exc:  # noqa: BLE001 - 集成失败不影响主功能
+        log.info("xueyuan background start failed: %s", exc)
 
     # The theme and language travel in the URL so the very first paint is
     # already correct (no white flash when the app opens in dark mode).
@@ -747,11 +770,36 @@ def main(argv: list[str] | None = None) -> int:
     def _shutdown() -> None:
         _remember_geometry()
         try:
+            bridge.xueyuan.stop()
+        except Exception:  # noqa: BLE001 - best effort
+            pass
+        try:
             media.stop()
         except Exception as exc:  # pragma: no cover - best effort
             log.debug("media server shutdown failed: %s", exc)
 
     window.events.closed += _shutdown
+
+    # Micro Xueyuan：从命令行带进来的链接、以及 macOS 通过 Apple Event 送来的
+    # 链接（应用已经在跑的时候点网页上的「打开 SkyCMedia」会走这条）。
+    def _dispatch_xueyuan_url(link: str) -> None:
+        try:
+            bridge.handle_xueyuan_url(link)
+        except Exception as exc:  # noqa: BLE001
+            log.exception("xueyuan link failed: %s", exc)
+
+    if open_url:
+        threading.Timer(1.2, lambda: _dispatch_xueyuan_url(open_url)).start()
+    try:
+        from src.core.xueyuan import install_macos_url_handler
+
+        install_macos_url_handler(
+            lambda link: threading.Thread(
+                target=_dispatch_xueyuan_url, args=(link,), daemon=True
+            ).start()
+        )
+    except Exception as exc:  # noqa: BLE001 - 非 macOS 或没有 PyObjC
+        log.debug("no macOS url handler: %s", exc)
 
     log.info("starting %s %s (pywebview %s)", APP_DISPLAY_NAME, __version__,
              getattr(webview, "__version__", "?"))

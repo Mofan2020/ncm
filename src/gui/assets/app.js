@@ -9422,6 +9422,17 @@ function openHomeEntry(entry, byKeyboard) {
         }
         return;
     }
+    if (entry === 'xueyuan') {
+        // Micro Xueyuan 是独立窗口：这里只负责把它打开/叫到前面。
+        if (bridgeHas('open_xueyuan_window')) {
+            state.api.open_xueyuan_window().then((res) => {
+                if (res && res.success === false) {
+                    showToast('error', res.error || t('xueyuan.open_failed'));
+                }
+            }).catch((err) => showToast('error', (err && err.message) || t('xueyuan.open_failed')));
+        }
+        return;
+    }
     if (entry === 'settings') {
         openSettingsModal();
         updateLocalStatsText();

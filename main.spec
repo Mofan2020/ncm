@@ -230,5 +230,11 @@ else:
             "LSMinimumSystemVersion": "11.0",
             "LSApplicationCategoryType": "public.app-category.music",
             "NSPrincipalClass": "NSApplication",
+            "CFBundleURLTypes": [
+                {
+                    "CFBundleURLName": "SkyCMedia",
+                    "CFBundleURLSchemes": ["skycmedia"],
+                }
+            ],
         },
     )

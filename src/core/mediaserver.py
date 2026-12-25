@@ -219,6 +219,22 @@ class _Handler(BaseHTTPRequestHandler):
                 # ``<img>`` 设不了请求头 —— 这是整个 pixiv 页面能不能显示
                 # 图片的唯一通道，所以主机白名单必须在这一层。
                 self._pixiv(query.get("u", [""])[0], send_body)
+            elif route == "link":
+                # A second SkyCMedia process (usually Windows starting us for
+                # a skycmedia:// link) hands the URL to the instance that is
+                # already open through this loopback route.
+                link = query.get("url", [""])[0]
+                handler = self.media._link_handler
+                if handler is not None and link:
+                    threading.Thread(target=handler, args=(link,), daemon=True).start()
+                    self._plain(b"ok", "text/plain; charset=utf-8", send_body)
+                else:
+                    self._error(404, "no link handler")
+            elif route == "xy":
+                # Offline XueYuan files: plugin pages and assets, downloaded
+                # library items.  Only files under the xueyuan directory are
+                # reachable.
+                self._xy(parts[3:], send_body)
             elif route == "bg":
                 self._background(send_body)
             else:
@@ -334,6 +350,17 @@ class _Handler(BaseHTTPRequestHandler):
             self._error(403, "path not allowed")
             return
         self._stream_file(path, _content_type_for(path), send_body)
+
+    def _xy(self, parts: list[str], send_body: bool) -> None:
+        """Serve an offline XueYuan file (plugin page, asset, library item)."""
+        path = self.media.resolve_xueyuan_asset(parts)
+        if path is None:
+            self._error(404, "not found")
+            return
+        content_type = _content_type_for(path)
+        if path.suffix.lower() in (".html", ".htm"):
+            content_type = "text/html; charset=utf-8"
+        self._stream_file(path, content_type, send_body)
 
     def _art(self, raw_path: str, send_body: bool) -> None:
         path = self.media.resolve_local(raw_path)
@@ -1606,6 +1633,10 @@ class MediaServer:
         self.port = 0
         self._roots: list[Path] = []
         self._ui_root: Path | None = None
+        #: Offline XueYuan files (plugin bundles, downloaded library items).
+        self._xueyuan_root: Path | None = None
+        #: Called with a ``skycmedia://`` link forwarded by a second instance.
+        self._link_handler: Callable[[str], None] | None = None
         self._url_cache: dict[tuple[str, str], tuple[str, float]] = {}
         self._cache_lock = threading.Lock()
         self._covers = _CoverCache()
@@ -1913,6 +1944,37 @@ class MediaServer:
     @property
     def ui_root(self) -> Path | None:
         return self._ui_root
+
+    def set_xueyuan_root(self, root: str | Path | None) -> None:
+        """Point the ``/xy`` route at the offline XueYuan data directory."""
+        if root is None:
+            self._xueyuan_root = None
+            return
+        try:
+            resolved = Path(root).expanduser().resolve()
+        except OSError:
+            self._xueyuan_root = None
+            return
+        self._xueyuan_root = resolved
+
+    def resolve_xueyuan_asset(self, parts: list[str]) -> Path | None:
+        """Resolve an offline XueYuan path; ``None`` if it escapes the root."""
+        root = self._xueyuan_root
+        if root is None or not root.exists():
+            return None
+        clean = [part for part in parts if part]
+        if not clean or any(part == ".." or part.startswith("/") for part in clean):
+            return None
+        try:
+            resolved = root.joinpath(*clean).resolve()
+        except OSError:
+            return None
+        if resolved != root and root not in resolved.parents:
+            return None
+        return resolved if resolved.is_file() else None
+
+    def set_link_handler(self, handler: Callable[[str], None] | None) -> None:
+        self._link_handler = handler
 
     def ui_url(self, *parts: str, query: str = "") -> str:
         """Absolute URL for a bundled interface file.

@@ -4538,3 +4538,14 @@ Bangumi 的规则源在客户端里显示「规则不能用：{detail}」（`ban
 - 回归测试（`tests/test_ao3.py`）：带页头公告的整页壳子、受限页只有公告、
   `#workskin` 里只有 preface 摘要、`#chapters` 前面有别的 userstuff、
   以及 client 层返回「未找到章节正文」且不含公告字句。
+
+## 2026-12-25 · Micro Xueyuan 接入星空学园（v3.43.0）
+
+- 新增 `src/core/xueyuan.py`（站点地址规范化、登录串/深链接解析、HTTP 客户端、离线库、同步队列、本地判分、插件离线页面重写与 fetch 垫片、Windows 协议注册、macOS Apple Event、实例文件转发）与 `src/gui/xueyuan_bridge.py`（hub 窗口、站点窗口、插件离线窗口、悬浮按钮注入、设置、登录、下载、离线操作、同步、自动同步线程）。
+- 流程：主窗口首页「Micro Xueyuan」卡片打开 hub（`xueyuan.html`）；未配置时填站点（可一键官方主站，可选忽略 SSL 证书问题，保存前可测试连接）；未登录时在浏览器打开 `/account/skycmedia` 验证身份，或粘贴 `xysky1.…` 登录串 / `skycmedia://…` 链接；登录后「进入学院」每次领新票据开站点窗口（60 天，退出/踢下线/关开关后失效）。站点窗口右下角注入「离线资料库」悬浮按钮调 `xueyuan_open_hub` 回到 hub。
+- 深链接：`skycmedia://xueyuan/login?code=…&site=…`。macOS 走 `NSAppleEventManager` 的 `handleGetURLEvent:withReplyEvent:`（`main.spec` 的 `CFBundleURLTypes` 注册 `skycmedia`）；Windows 在启动时写 `HKCU\Software\Classes\skycmedia`；客户端已运行时第二个进程用 `xueyuan_instance.json` 里的端口与令牌把链接经 `/m/<token>/link` 转给已开着的实例后退出。
+- 离线库：`xueyuan_offline.json` 保存目录、下载的课程/题库/资料/插件、笔记、待办、打卡、进度、练习与游戏记录、待发操作队列；`xueyuan/` 下保存资料文件与插件页面（`/plugin-asset?plugin=…&path=…` 重写成相对路径 `../assets/…`，注入 fetch 垫片把 `/plugins/<id>/*` 与 `/api/library/items*` 转到 `xueyuan_plugin_offline_api`）；MediaServer 增加 `/m/<token>/xy/…` 与 `/m/<token>/link` 两条路由，离线插件窗口直接加载本地缓存页面。
+- 同步：队列逐条上传（先建后改的临时 id 由 `_rewrite_ids()` 换成服务端 id）。踩坑：原先 `_enqueue()` 用 `op["id"]` 存操作编号，覆盖了 `todo_toggle` 等操作要改的记录 id，服务端回「这条待办不存在」；现在操作编号放 `op_id`，`id` 留给实体，服务端用 `op_id` 关联回执。
+- 游戏与判分对齐站点：填字用本地词库在 JS 里组盘（`buildCrossword`），单词连线 6 对；成绩记为本地记录入队 `game_result`。本地判分逻辑与站点 `Question::grade` 一致，交卷后上传服务端重判。
+- 未验证与边界：hub 界面只做了语法与静态接线测试，没有在真实窗口里点过；macOS/Windows 的 `skycmedia://` 真机拉起、忽略 SSL 访问自签站点未实测；离线几何画板保存的画板只存在本地不上传；离线插件只覆盖绘制、保存、读取等不需要站点的部分。`tests/test_xueyuan.py` 16 条用例与全量 pytest 通过，ruff 干净，联调脚本对本地 PHP 测试站 30 项全过。
+

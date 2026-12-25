@@ -52,6 +52,7 @@ from src.gui.jjwxc_bridge import JjwxcBridge
 from src.gui.netease_web_login import NeteaseWebLogin
 from src.gui.pixiv_bridge import PixivBridge
 from src.gui.theme import effective_theme, normalize_theme, system_theme
+from src.gui.xueyuan_bridge import XueYuanBridge
 from src.gui.youtube_bridge import YouTubeBridge
 from src.i18n import get_i18n, t
 from src.version import (
@@ -171,6 +172,8 @@ class GuiBridge:
         self.library = get_library()
         self.local_music = get_local_music()
         self.media = get_media_server()
+        #: Micro Xueyuan（星空学园接入）：独立窗口、离线库与同步。
+        self.xueyuan = XueYuanBridge(self)
         #: Normalised "title|artist" -> local track, rebuilt on demand.
         self._match_index: dict[str, dict[str, Any]] = {}
         self._match_index_token: Any = None
@@ -2729,6 +2732,15 @@ class GuiBridge:
     def get_bangumi_rule_chapters(self, url: str, rule_name: str = "",
                                   repo: str = "") -> dict[str, Any]:
         return self.bangumi.rule_chapters(url, rule_name=rule_name, repo=repo)
+
+    # ----------------------------------------------------------- Micro Xueyuan
+    def open_xueyuan_window(self) -> dict[str, Any]:
+        """Open the Micro Xueyuan hub window (the「Micro Xueyuan」entry)."""
+        return self.xueyuan.open_window()
+
+    def handle_xueyuan_url(self, url: str) -> dict[str, Any]:
+        """Handle a ``skycmedia://xueyuan/login`` link (argv or Apple Event)."""
+        return self.xueyuan.handle_deep_link(url)
 
     def set_webview_module(self, webview_module: Any) -> None:
         """把 pywebview 的模块交过来。

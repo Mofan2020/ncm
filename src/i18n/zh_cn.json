@@ -785,6 +785,7 @@
     "entry_search_desc": "一次搜索，两个来源",
     "entry_settings": "设置",
     "entry_settings_desc": "播放、下载、外观",
+    "entry_xueyuan_desc": "星空学园：在线阅读与离线资料库",
     "offline": "当前离线",
     "partial_unavailable": "部分数据不可用",
     "subtitle": "从一个入口开始",
@@ -1797,5 +1798,9 @@
     "mirrors_saved": "镜像清单已保存",
     "mirrors_reset_done": "已恢复默认镜像",
     "mirrors_save_failed": "镜像清单保存失败"
+  },
+  "xueyuan": {
+    "open_failed": "打开 Micro Xueyuan 窗口失败",
+    "title": "Micro Xueyuan"
   }
 }
