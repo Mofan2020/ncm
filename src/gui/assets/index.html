@@ -1070,6 +1070,8 @@
                     <button class="top-tab is-compact" type="button" role="tab"
                             data-ao3-tab="favorites" data-i18n="ao3.tab_favorites"></button>
                     <button class="top-tab is-compact" type="button" role="tab"
+                            data-ao3-tab="fandoms" data-i18n="ao3.tab_fandoms"></button>
+                    <button class="top-tab is-compact" type="button" role="tab"
                             data-ao3-tab="mirrors" data-i18n="ao3.tab_mirrors"></button>
                 </div>
 
@@ -1082,6 +1084,9 @@
                                    spellcheck="false"
                                    data-i18n-placeholder="ao3.search_placeholder">
                         </div>
+                        <input type="text" id="ao3-fandom-filter" class="input" autocomplete="off"
+                               spellcheck="false"
+                               data-i18n-placeholder="ao3.fandom_filter_placeholder">
                         <button id="btn-ao3-search" class="btn btn-primary" type="button"
                                 data-i18n="ao3.tab_search"></button>
                     </div>
@@ -1101,6 +1106,35 @@
                         <button id="btn-ao3-import" class="btn btn-secondary" type="button"
                                 data-i18n="ao3.import"></button>
                     </div>
+                </div>
+
+                <div id="ao3-seg-fandoms" hidden>
+                    <div class="source-search inline-form">
+                        <div class="search-wrapper">
+                            <input type="search" id="ao3-fandom-input" autocomplete="off"
+                                   spellcheck="false"
+                                   data-i18n-placeholder="ao3.fandom_placeholder">
+                        </div>
+                        <select id="ao3-fandom-sort" class="input">
+                            <option value="updated" data-i18n="ao3.sort_updated"></option>
+                            <option value="posted" data-i18n="ao3.sort_posted"></option>
+                            <option value="kudos" data-i18n="ao3.sort_kudos"></option>
+                            <option value="hits" data-i18n="ao3.sort_hits"></option>
+                        </select>
+                        <button id="btn-ao3-fandom-browse" class="btn btn-primary" type="button"
+                                data-i18n="ao3.fandom_browse"></button>
+                    </div>
+                    <div class="ao3-fandom-bar">
+                        <button class="btn btn-icon" id="btn-ao3-fandom-favorite" type="button"
+                                data-icon="star" data-i18n-title="ao3.fandom_favorite"
+                                aria-label="favorite" hidden></button>
+                        <span class="page-hint" id="ao3-fandom-title"></span>
+                    </div>
+                    <div class="ao3-fandom-favorites" id="ao3-fandom-favorites"></div>
+                    <div class="bili-grid" id="ao3-fandom-results"></div>
+                    <div class="page-state" id="ao3-fandom-state"></div>
+                    <button id="btn-ao3-fandom-more" class="btn btn-sm btn-block" type="button"
+                            hidden data-i18n="ao3.load_more"></button>
                 </div>
 
                 <div id="ao3-seg-mirrors" hidden>

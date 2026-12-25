@@ -3860,7 +3860,16 @@ function renderPlaylists(playlists) {
         const actions = document.createElement('div');
         actions.className = 'playlist-actions';
         actions.style.display = 'none';
-        
+
+        // 直接下载整个歌单：不用先打开歌单、也不用贴链接。
+        const downloadBtn = document.createElement('button');
+        downloadBtn.className = 'btn btn-icon btn-sm';
+        downloadBtn.type = 'button';
+        setIcon(downloadBtn, 'download');
+        downloadBtn.title = t('player.playlist_download');
+        downloadBtn.addEventListener('click', (e) => { e.stopPropagation(); downloadPlaylist(playlist); });
+        actions.appendChild(downloadBtn);
+
         // Someone else's playlist: the only thing to do with it is to
         // un-subscribe.  No rename, no track edits, no delete.
         if (canRename) {
@@ -3905,6 +3914,26 @@ function renderPlaylists(playlists) {
     });
     container.appendChild(fragment);
     setListCount(playlists.length);
+}
+
+async function downloadPlaylist(playlist) {
+    if (!playlist || !playlist.id) return;
+    try {
+        const result = await state.api.download_playlist(playlist.id);
+        if (result && result.success) {
+            state.downloading = true;
+            state.paused = false;
+            updateDownloadControls();
+            resetProgress(result.total || 0);
+            showToast('success', t('player.playlist_download_started', {
+                name: playlist.name || '', count: result.total || 0,
+            }));
+        } else {
+            showError(result, 'download.start_failed');
+        }
+    } catch (err) {
+        showToast('error', t('download.start_failed', { message: err.message || err }));
+    }
 }
 
 async function openPlaylist(playlist, fresh) {

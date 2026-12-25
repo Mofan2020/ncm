@@ -4523,6 +4523,12 @@ overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
     color: var(--text-3);
 }
 
+.ao3-fandom-bar { display: flex; align-items: center; gap: 10px; margin: 8px 0 6px; }
+.ao3-fandom-favorites { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0 14px; min-height: 30px; }
+.ao3-fandom-fav { display: inline-flex; align-items: center; gap: 2px; }
+.ao3-fandom-fav.is-active .chip { border-color: var(--accent, #4d9bff); color: var(--accent, #4d9bff); }
+.ao3-fandom-remove { width: 24px; height: 24px; padding: 0; line-height: 1; }
+.ao3-chip-btn { cursor: pointer; }
 .ao3-detail-actions {
     display: flex;
     gap: 6px;

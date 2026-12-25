@@ -4549,3 +4549,12 @@ Bangumi 的规则源在客户端里显示「规则不能用：{detail}」（`ban
 - 游戏与判分对齐站点：填字用本地词库在 JS 里组盘（`buildCrossword`），单词连线 6 对；成绩记为本地记录入队 `game_result`。本地判分逻辑与站点 `Question::grade` 一致，交卷后上传服务端重判。
 - 未验证与边界：hub 界面只做了语法与静态接线测试，没有在真实窗口里点过；macOS/Windows 的 `skycmedia://` 真机拉起、忽略 SSL 访问自签站点未实测；离线几何画板保存的画板只存在本地不上传；离线插件只覆盖绘制、保存、读取等不需要站点的部分。`tests/test_xueyuan.py` 16 条用例与全量 pytest 通过，ruff 干净，联调脚本对本地 PHP 测试站 30 项全过。
 
+
+## 2026-12-25 · 歌单整单下载与 AO3 分区（v3.44.0）
+
+- 网易云歌单列表：`renderPlaylists()` 的每一行操作区新增下载按钮（`player.playlist_download`），点击调 `download_playlist(playlist.id)`；`GuiBridge.download_playlist()` 用 `_extract_playlist_id()` 解析 id，取 `api.get_playlist_songs()` 后交给 `_launch_download()`，不依赖先 `fetch_playlist()`。下载设置沿用全局 `settings.download`。
+- AO3 分区：`Ao3Client.search(keyword, page, sort, fandom)` 增加 `work_search[fandom_names]`；新增 `Ao3Client.browse(fandom, page, sort)` 请求 `/tags/<tag>/works?work_search[sort_column]=revised_at&work_search[sort_direction]=desc`，标签页 404 时退回 `/works/search?work_search[fandom_names]=<tag>`。`sort` 映射 `updated/revised_at → revised_at`、`posted → posted`、`kudos → kudos_count`、`hits → hits_count`。
+- `Ao3Store` 的 `ao3.json` 增加 `fandoms` 数组（最多 200 个），提供 `fandoms()/is_favorite_fandom()/set_favorite_fandom()/merge_fandoms()`；`exportable_state()` 带上 fandoms，收藏 JSON 的导出/导入也带上分区。
+- 桥接：`Ao3Bridge.search(..., fandom, sort)`、`browse()`、`fandoms()`、`set_fandom_favorite()`；`GuiBridge` 暴露 `ao3_browse`、`ao3_fandoms`、`ao3_set_fandom_favorite`，`ao3_search` 增加 fandom/sort 参数。
+- 前端：AO3 页新增「分区」页签（`ao3-fandom-input`、`ao3-fandom-sort`、`ao3-fandom-favorites`、`ao3-fandom-results` 等），收藏分区可点击浏览、可取消；搜索页签增加分区筛选输入框（关键词为空且填了分区时走 browse）；详情面板里的 fandom 标签改成可点击按钮跳到分区页。
+- 验证：`tests/test_ao3.py` 新增分区搜索、分区浏览路径/排序/404 回退用例，`tests/test_ao3_bridge.py` 新增分区收藏持久化与导出导入用例，`tests/test_ao3_frontend.py` 新增分区控件与桥方法接线检查，`tests/test_bridge.py` 新增 `download_playlist` 用例；相关 pytest 与 i18n 检查通过。真实网络抽查 `browse("原神 | Genshin Impact (Video Game)")` 与 `browse("鸣潮 | Wuthering Waves (Video Game)")` 各返回 20 条且 fandoms 对得上。未在真实窗口点击 UI；网易云歌单按钮只做了桥接层单元测试，没有用真实账号打网络。

@@ -21,6 +21,15 @@ const ao3State = {
     hasMore: false,
     loading: false,
     error: '',
+    fandomFilter: '',
+    fandom: '',
+    fandomSort: 'updated',
+    fandomPage: 1,
+    fandomResults: [],
+    fandomHasMore: false,
+    fandomLoading: false,
+    fandomError: '',
+    fandomFavorites: [],
     favorites: [],
     detail: null,
     detailFavorite: false,
@@ -158,7 +167,9 @@ async function ao3Search(reset) {
     const api = ao3Api();
     const input = ao3El('ao3-search-input');
     const word = input ? String(input.value || '').trim() : ao3State.word;
-    if (!word) {
+    const filterEl = ao3El('ao3-fandom-filter');
+    const fandom = filterEl ? String(filterEl.value || '').trim() : '';
+    if (!word && !fandom) {
         ao3State.results = [];
         ao3State.hasMore = false;
         ao3State.error = '';
@@ -178,12 +189,17 @@ async function ao3Search(reset) {
         ao3State.page += 1;
     }
     ao3State.word = word;
+    ao3State.fandomFilter = fandom;
     ao3State.loading = true;
     ao3State.error = '';
     ao3SetState('ao3-search-state', t('common.loading'));
     let result = null;
     try {
-        result = await api.ao3_search(word, ao3State.page);
+        if (!word && fandom && typeof api.ao3_browse === 'function') {
+            result = await api.ao3_browse(fandom, ao3State.page, 'updated');
+        } else {
+            result = await api.ao3_search(word, ao3State.page, fandom);
+        }
     } catch (err) {
         result = { success: false, error: t('error.network') };
     }
@@ -235,6 +251,140 @@ async function ao3LoadFavorites(force) {
     return ao3State.favorites;
 }
 
+/* --------------------------------------------------------------- 分区 */
+
+function ao3RenderFandomFavorites() {
+    const box = ao3El('ao3-fandom-favorites');
+    if (!box) return;
+    box.innerHTML = '';
+    if (!ao3State.fandomFavorites.length) {
+        const note = document.createElement('span');
+        note.className = 'page-hint';
+        note.textContent = t('ao3.fandom_favorites_empty');
+        box.appendChild(note);
+        return;
+    }
+    const current = String(ao3State.fandom || '').toLowerCase();
+    ao3State.fandomFavorites.forEach((item) => {
+        const name = String(item.name || '');
+        const row = document.createElement('span');
+        row.className = 'ao3-fandom-fav';
+        if (name.toLowerCase() === current) row.classList.add('is-active');
+        const open = document.createElement('button');
+        open.type = 'button';
+        open.className = 'chip';
+        open.textContent = name;
+        open.title = t('ao3.browse_fandom_title');
+        open.addEventListener('click', () => Ao3UI.openFandom(name));
+        const remove = document.createElement('button');
+        remove.type = 'button';
+        remove.className = 'btn btn-icon btn-sm ao3-fandom-remove';
+        remove.textContent = '×';
+        remove.title = t('ao3.fandom_unfavorite');
+        remove.setAttribute('aria-label', t('ao3.fandom_unfavorite'));
+        remove.addEventListener('click', () => Ao3UI.toggleFandomFavorite(name, false));
+        row.append(open, remove);
+        box.appendChild(row);
+    });
+}
+
+async function ao3LoadFandomFavorites(force) {
+    const api = ao3Api();
+    if (!api || typeof api.ao3_fandoms !== 'function') return [];
+    if (ao3State.fandomFavorites.length && !force) {
+        ao3RenderFandomFavorites();
+        return ao3State.fandomFavorites;
+    }
+    try {
+        const result = await api.ao3_fandoms();
+        ao3State.fandomFavorites = (result && result.items) || [];
+    } catch (err) {
+        ao3State.fandomFavorites = [];
+    }
+    ao3RenderFandomFavorites();
+    return ao3State.fandomFavorites;
+}
+
+function ao3RenderFandomResults() {
+    const grid = ao3El('ao3-fandom-results');
+    if (!grid) return;
+    grid.innerHTML = '';
+    ao3State.fandomResults.forEach((item) => {
+        grid.appendChild(ao3RenderCard(item, { favorite: !!item.favorite }));
+    });
+    const more = ao3El('btn-ao3-fandom-more');
+    if (more) more.hidden = !ao3State.fandomHasMore;
+    const title = ao3El('ao3-fandom-title');
+    if (title) {
+        title.textContent = ao3State.fandom
+            ? t('ao3.fandom_results_title', { name: ao3State.fandom }) : '';
+    }
+    const favBtn = ao3El('btn-ao3-fandom-favorite');
+    if (favBtn) {
+        const active = ao3State.fandomFavorites.some((item) =>
+            String(item.name || '').toLowerCase() === String(ao3State.fandom || '').toLowerCase());
+        favBtn.classList.toggle('is-active', active);
+        favBtn.title = active ? t('ao3.fandom_unfavorite') : t('ao3.fandom_favorite');
+        favBtn.hidden = !ao3State.fandom;
+    }
+    if (ao3State.fandomLoading && !ao3State.fandomResults.length) {
+        ao3SetState('ao3-fandom-state', t('common.loading'));
+    } else if (!ao3State.fandomResults.length) {
+        ao3SetState('ao3-fandom-state',
+            ao3State.fandomError || (ao3State.fandom ? t('ao3.fandom_empty') : ''));
+    } else {
+        ao3SetState('ao3-fandom-state', ao3State.fandomError || '');
+    }
+}
+
+async function ao3BrowseFandom(fandom, reset) {
+    const api = ao3Api();
+    const tag = String(fandom !== undefined && fandom !== null && fandom !== ''
+        ? fandom : (ao3State.fandom || '')).trim();
+    if (!tag) return;
+    if (!api || typeof api.ao3_browse !== 'function') {
+        ao3SetState('ao3-fandom-state', t('error.unknown'));
+        return;
+    }
+    if (ao3State.fandomLoading) return;
+    if (reset) {
+        ao3State.fandom = tag;
+        ao3State.fandomPage = 1;
+        ao3State.fandomResults = [];
+        ao3State.fandomHasMore = false;
+        const input = ao3El('ao3-fandom-input');
+        if (input) input.value = tag;
+    } else {
+        ao3State.fandomPage += 1;
+    }
+    const sortEl = ao3El('ao3-fandom-sort');
+    if (sortEl) ao3State.fandomSort = sortEl.value || 'updated';
+    ao3State.fandomLoading = true;
+    ao3State.fandomError = '';
+    ao3SetState('ao3-fandom-state', t('common.loading'));
+    let result = null;
+    try {
+        result = await api.ao3_browse(tag, ao3State.fandomPage, ao3State.fandomSort);
+    } catch (err) {
+        result = { success: false, error: t('error.network') };
+    }
+    ao3State.fandomLoading = false;
+    if (!result || !result.success) {
+        ao3State.fandomError = ao3ErrorMessage(result, 'error.network');
+        if (!ao3State.fandomResults.length) {
+            ao3State.fandomPage = Math.max(1, ao3State.fandomPage - 1);
+        }
+        ao3RenderFandomResults();
+        ao3RenderFandomFavorites();
+        return;
+    }
+    const rows = Array.isArray(result.results) ? result.results : [];
+    ao3State.fandomResults = reset ? rows : ao3State.fandomResults.concat(rows);
+    ao3State.fandomHasMore = !!result.has_more;
+    ao3RenderFandomResults();
+    ao3RenderFandomFavorites();
+}
+
 /* ------------------------------------------------------------- 作品详情 */
 
 function ao3RenderDetail() {
@@ -269,21 +419,32 @@ function ao3RenderDetail() {
     if (tagsBox) {
         tagsBox.innerHTML = '';
         const tags = detail.tags || {};
-        const chips = [
-            ...ao3TagList(tags.fandoms),
+        const fandomTags = ao3TagList(tags.fandoms).map((name) => ({ name, fandom: true }));
+        const otherTags = [
             ...ao3TagList(tags.relationships),
             ...ao3TagList(tags.characters),
             ...ao3TagList(tags.freeform),
             ...ao3TagList(tags.warnings)
-        ];
+        ].map((name) => ({ name, fandom: false }));
         const seen = new Set();
-        chips.forEach((name) => {
-            if (seen.has(name)) return;
-            seen.add(name);
-            const chip = document.createElement('span');
-            chip.className = 'chip';
-            chip.textContent = name;
-            tagsBox.appendChild(chip);
+        [...fandomTags, ...otherTags].forEach((entry) => {
+            if (seen.has(entry.name)) return;
+            seen.add(entry.name);
+            if (entry.fandom) {
+                // 点分区标签直接去「分区」页看这个分区的最新作品
+                const chip = document.createElement('button');
+                chip.type = 'button';
+                chip.className = 'chip ao3-chip-btn';
+                chip.textContent = entry.name;
+                chip.title = t('ao3.browse_fandom_title');
+                chip.addEventListener('click', () => Ao3UI.openFandom(entry.name));
+                tagsBox.appendChild(chip);
+            } else {
+                const chip = document.createElement('span');
+                chip.className = 'chip';
+                chip.textContent = entry.name;
+                tagsBox.appendChild(chip);
+            }
         });
     }
     const intro = ao3El('ao3-detail-intro');
@@ -437,6 +598,47 @@ const Ao3UI = {
         }
         const more = ao3El('btn-ao3-more');
         if (more) more.addEventListener('click', () => ao3Search(false));
+        const filterInput = ao3El('ao3-fandom-filter');
+        if (filterInput) {
+            filterInput.addEventListener('keydown', (event) => {
+                if (event.key === 'Enter') {
+                    event.preventDefault();
+                    ao3Search(true);
+                }
+            });
+        }
+        const fandomBrowse = ao3El('btn-ao3-fandom-browse');
+        if (fandomBrowse) {
+            fandomBrowse.addEventListener('click', () => {
+                const fandomInput = ao3El('ao3-fandom-input');
+                const tag = fandomInput ? String(fandomInput.value || '').trim() : '';
+                if (tag) ao3BrowseFandom(tag, true);
+            });
+        }
+        const fandomInput = ao3El('ao3-fandom-input');
+        if (fandomInput) {
+            fandomInput.addEventListener('keydown', (event) => {
+                if (event.key === 'Enter') {
+                    event.preventDefault();
+                    const tag = String(fandomInput.value || '').trim();
+                    if (tag) ao3BrowseFandom(tag, true);
+                }
+            });
+        }
+        const fandomSort = ao3El('ao3-fandom-sort');
+        if (fandomSort) {
+            fandomSort.addEventListener('change', () => {
+                if (ao3State.fandom) ao3BrowseFandom(ao3State.fandom, true);
+            });
+        }
+        const fandomMore = ao3El('btn-ao3-fandom-more');
+        if (fandomMore) {
+            fandomMore.addEventListener('click', () => ao3BrowseFandom(ao3State.fandom, false));
+        }
+        const fandomFav = ao3El('btn-ao3-fandom-favorite');
+        if (fandomFav) {
+            fandomFav.addEventListener('click', () => Ao3UI.toggleFandomFavorite());
+        }
         const back = ao3El('btn-ao3-back');
         if (back) {
             back.addEventListener('click', () => {
@@ -480,6 +682,9 @@ const Ao3UI = {
         Ao3UI.init();
         if (ao3State.tab === 'favorites') {
             await Ao3UI.reloadFavorites();
+        } else if (ao3State.tab === 'fandoms') {
+            await ao3LoadFandomFavorites();
+            ao3RenderFandomResults();
         } else if (ao3State.tab === 'mirrors') {
             await Ao3UI.loadMirrors();
         } else {
@@ -497,11 +702,14 @@ const Ao3UI = {
                 button.classList.toggle('is-active', button.dataset.ao3Tab === next);
             });
         }
-        ['search', 'favorites', 'mirrors'].forEach((name) => {
+        ['search', 'favorites', 'fandoms', 'mirrors'].forEach((name) => {
             const seg = ao3El('ao3-seg-' + name);
             if (seg) seg.hidden = name !== next;
         });
         if (next === 'favorites') Ao3UI.reloadFavorites();
+        if (next === 'fandoms') {
+            ao3LoadFandomFavorites().then(() => ao3RenderFandomResults());
+        }
         if (next === 'mirrors') Ao3UI.loadMirrors();
     },
 
@@ -521,6 +729,40 @@ const Ao3UI = {
 
     async reloadFavorites() {
         await ao3LoadFavorites(true);
+    },
+
+    openFandom(fandom) {
+        const name = String(fandom || '').trim();
+        if (!name) return;
+        Ao3UI.setTab('fandoms');
+        const input = ao3El('ao3-fandom-input');
+        if (input) input.value = name;
+        ao3State.fandom = name;
+        ao3State.fandomResults = [];
+        ao3State.fandomPage = 1;
+        ao3BrowseFandom(name, true);
+    },
+
+    async toggleFandomFavorite(fandom, forceFlag) {
+        const api = ao3Api();
+        if (!api || typeof api.ao3_set_fandom_favorite !== 'function') return;
+        const name = String(fandom || ao3State.fandom || '').trim();
+        if (!name) return;
+        const current = ao3State.fandomFavorites.some((item) =>
+            String(item.name || '').toLowerCase() === name.toLowerCase());
+        const next = typeof forceFlag === 'boolean' ? forceFlag : !current;
+        try {
+            const result = await api.ao3_set_fandom_favorite(name, next);
+            if (!result || !result.success) {
+                ao3Toast('error', ao3ErrorMessage(result, 'ao3.fandom_favorite_failed'));
+                return;
+            }
+            ao3Toast('ok', next ? t('ao3.fandom_favorited') : t('ao3.fandom_unfavorited'));
+            await ao3LoadFandomFavorites(true);
+            ao3RenderFandomResults();
+        } catch (err) {
+            ao3Toast('error', t('ao3.fandom_favorite_failed'));
+        }
     },
 
     async openDetail(workId) {

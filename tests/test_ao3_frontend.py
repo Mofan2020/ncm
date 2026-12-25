@@ -122,3 +122,14 @@ def test_every_i18n_key_ao3_uses_exists_in_both_languages():
 def test_ao3_styles_exist():
     for selector in (".ao3-card", ".ao3-detail", ".ao3-reader", ".ao3-mirror-row"):
         assert selector in STYLE, selector
+
+
+def test_the_fandom_tab_and_controls_exist():
+    assert 'data-ao3-tab="fandoms"' in HTML
+    for element_id in ("ao3-fandom-filter", "ao3-fandom-input", "ao3-fandom-sort",
+                       "btn-ao3-fandom-browse", "btn-ao3-fandom-favorite",
+                       "ao3-fandom-favorites", "ao3-fandom-results",
+                       "ao3-fandom-state", "btn-ao3-fandom-more", "ao3-fandom-title"):
+        assert f'id="{element_id}"' in HTML, element_id
+    for method in ("ao3_search", "ao3_browse", "ao3_fandoms", "ao3_set_fandom_favorite"):
+        assert f"api.{method}(" in AO3_JS, method

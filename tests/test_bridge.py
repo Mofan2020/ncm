@@ -123,6 +123,35 @@ def test_fetch_playlist_rejects_garbage(bridge):
     assert result["error_key"] == "playlist.invalid_input"
 
 
+def test_download_playlist_fetches_all_songs_and_launches(bridge, monkeypatch):
+    calls = {}
+
+    def fake_launch(songs, options):
+        calls["songs"] = songs
+        calls["options"] = options
+        return {"success": True, "total": len(songs)}
+
+    monkeypatch.setattr(bridge, "_launch_download", fake_launch)
+    result = bridge.download_playlist("42")
+    assert result == {"success": True, "total": 2}
+    assert [str(song["id"]) for song in calls["songs"]] == ["1", "2"]
+    assert calls["options"] == {}
+
+
+def test_download_playlist_rejects_garbage(bridge):
+    result = bridge.download_playlist("nothing useful")
+    assert result["success"] is False
+    assert result["error_key"] == "playlist.invalid_input"
+
+
+def test_download_playlist_without_songs_reports_login_hint(bridge, monkeypatch):
+    monkeypatch.setattr(bridge.api, "get_playlist_songs", lambda _id: [])
+    bridge.login_manager._user_info = None
+    result = bridge.download_playlist("42")
+    assert result["success"] is False
+    assert result["error_key"] == "login.login_needed"
+
+
 def test_fetch_playlist_surfaces_login_hint_when_not_signed_in(bridge, monkeypatch):
     monkeypatch.setattr(bridge.api, "get_playlist_info", lambda _id: None)
     result = bridge.fetch_playlist("42")

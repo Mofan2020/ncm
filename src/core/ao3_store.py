@@ -19,6 +19,7 @@ __all__ = ["Ao3Store", "MAX_FAVORITES"]
 log = logging.getLogger(__name__)
 
 MAX_FAVORITES = 1000
+MAX_FANDOMS = 200
 
 
 def _text(value: Any, limit: int = 0) -> str:
@@ -76,6 +77,7 @@ class Ao3Store:
         self._lock = threading.RLock()
         self._path = Path(path) if path else self.default_path()
         self._favorites: list[dict[str, Any]] = []
+        self._fandoms: list[dict[str, Any]] = []
         self._load()
 
     @staticmethod
@@ -107,17 +109,28 @@ class Ao3Store:
         except (ValueError, TypeError) as exc:
             log.warning("AO3 本地数据不是合法 JSON %s: %s", self._path, exc)
             return
-        rows = data.get("favorites") if isinstance(data, dict) else None
-        if not isinstance(rows, list):
+        if not isinstance(data, dict):
             return
-        clean: list[dict[str, Any]] = []
-        seen: set[str] = set()
-        for row in rows:
-            item = self._normalize(row)
-            if item and item["id"] not in seen:
-                seen.add(item["id"])
-                clean.append(item)
-        self._favorites = clean[:MAX_FAVORITES]
+        rows = data.get("favorites")
+        if isinstance(rows, list):
+            clean: list[dict[str, Any]] = []
+            seen: set[str] = set()
+            for row in rows:
+                item = self._normalize(row)
+                if item and item["id"] not in seen:
+                    seen.add(item["id"])
+                    clean.append(item)
+            self._favorites = clean[:MAX_FAVORITES]
+        fandom_rows = data.get("fandoms")
+        if isinstance(fandom_rows, list):
+            clean_fandoms: list[dict[str, Any]] = []
+            seen_names: set[str] = set()
+            for row in fandom_rows:
+                item = self._normalize_fandom(row)
+                if item and item["name"].casefold() not in seen_names:
+                    seen_names.add(item["name"].casefold())
+                    clean_fandoms.append(item)
+            self._fandoms = clean_fandoms[:MAX_FANDOMS]
 
     def save(self) -> None:
         with self._lock:
@@ -125,6 +138,7 @@ class Ao3Store:
                 self._path.parent.mkdir(parents=True, exist_ok=True)
                 payload = json.dumps({
                     "favorites": self._favorites,
+                    "fandoms": self._fandoms,
                 }, ensure_ascii=False, indent=2)
                 tmp = self._path.with_suffix(self._path.suffix + ".tmp")
                 tmp.write_text(payload, encoding="utf-8")
@@ -203,9 +217,73 @@ class Ao3Store:
             self.save()
             return True
 
+    # ------------------------------------------------------- 分区（fandom）收藏
+    @staticmethod
+    def _normalize_fandom(row: Any) -> dict[str, Any] | None:
+        if isinstance(row, str):
+            name = _text(row, 300)
+            added = time.time()
+        elif isinstance(row, dict):
+            name = _text(row.get("name"), 300)
+            raw_added = row.get("added")
+            added = raw_added if isinstance(raw_added, int | float) and not isinstance(raw_added, bool) else time.time()
+        else:
+            return None
+        if not name:
+            return None
+        return {"name": name, "added": added}
+
+    def fandoms(self) -> list[dict[str, Any]]:
+        with self._lock:
+            return [dict(item) for item in self._fandoms]
+
+    def is_favorite_fandom(self, fandom: Any) -> bool:
+        name = _text(fandom, 300).casefold()
+        if not name:
+            return False
+        with self._lock:
+            return any(str(item.get("name") or "").casefold() == name for item in self._fandoms)
+
+    def set_favorite_fandom(self, fandom: Any, flag: bool) -> bool:
+        name = _text(fandom, 300)
+        if not name:
+            return False
+        with self._lock:
+            index = next((i for i, item in enumerate(self._fandoms)
+                          if str(item.get("name") or "").casefold() == name.casefold()), -1)
+            if not flag:
+                if index >= 0:
+                    self._fandoms.pop(index)
+                    self.save()
+                return not self.is_favorite_fandom(name)
+            if index >= 0:
+                return True
+            if len(self._fandoms) >= MAX_FANDOMS:
+                return False
+            self._fandoms.insert(0, {"name": name, "added": time.time()})
+            self.save()
+            return True
+
+    def merge_fandoms(self, entries: list[Any] | None) -> int:
+        added = 0
+        with self._lock:
+            existing = {str(item.get("name") or "").casefold() for item in self._fandoms}
+            for row in entries or []:
+                item = self._normalize_fandom(row)
+                if not item or item["name"].casefold() in existing:
+                    continue
+                if len(self._fandoms) >= MAX_FANDOMS:
+                    break
+                self._fandoms.append(item)
+                existing.add(item["name"].casefold())
+                added += 1
+            if added:
+                self.save()
+        return added
+
     # ------------------------------------------------------------- backup
     def exportable_state(self) -> dict[str, Any]:
-        return {"favorites": self.favorites()}
+        return {"favorites": self.favorites(), "fandoms": self.fandoms()}
 
     def merge_favorites(self, entries: list[dict[str, Any]] | None) -> int:
         added = 0

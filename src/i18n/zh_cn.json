@@ -1278,7 +1278,9 @@
     "search_no_playlists": "没有匹配的歌单",
     "search_no_albums": "没有匹配的专辑",
     "search_no_users": "没有匹配的用户",
-    "search_no_songs": "没有匹配的单曲"
+    "search_no_songs": "没有匹配的单曲",
+    "playlist_download": "下载歌单",
+    "playlist_download_started": "已开始下载歌单「{name}」（{count} 首）"
   },
   "playlist": {
     "creator": "创建者",
@@ -1797,7 +1799,25 @@
     "mirrors_empty": "还没有镜像地址",
     "mirrors_saved": "镜像清单已保存",
     "mirrors_reset_done": "已恢复默认镜像",
-    "mirrors_save_failed": "镜像清单保存失败"
+    "mirrors_save_failed": "镜像清单保存失败",
+    "tab_fandoms": "分区",
+    "fandom_filter_placeholder": "限定分区（可选）",
+    "fandom_placeholder": "输入分区标签名，如 原神 | Genshin Impact (Video Game)",
+    "fandom_browse": "查看最新",
+    "fandom_favorites": "收藏的分区",
+    "fandom_favorites_empty": "还没有收藏分区",
+    "fandom_favorite": "收藏这个分区",
+    "fandom_unfavorite": "取消收藏这个分区",
+    "fandom_favorited": "已收藏分区",
+    "fandom_unfavorited": "已取消收藏分区",
+    "fandom_favorite_failed": "分区收藏保存失败",
+    "fandom_empty": "这个分区下没有作品",
+    "fandom_results_title": "分区最新：{name}",
+    "sort_updated": "最新更新",
+    "sort_posted": "最新发布",
+    "sort_kudos": "Kudos 最多",
+    "sort_hits": "点击最多",
+    "browse_fandom_title": "查看这个分区的最新作品"
   },
   "xueyuan": {
     "open_failed": "打开 Micro Xueyuan 窗口失败",

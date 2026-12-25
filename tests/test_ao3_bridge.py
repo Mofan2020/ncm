@@ -28,9 +28,14 @@ class _StubClient:
         self._work = work
         self._chapter = chapter
 
-    def search(self, keyword, page=1):
-        self.calls.append(("search", keyword, page))
+    def search(self, keyword, page=1, sort="", fandom=""):
+        self.calls.append(("search", keyword, page, sort, fandom))
         return self._search(keyword, page) if self._search else {
+            "success": True, "results": [], "has_more": False, "error": "", "mirror": ""}
+
+    def browse(self, fandom, page=1, sort="updated"):
+        self.calls.append(("browse", fandom, page, sort))
+        return self._search(fandom, page) if self._search else {
             "success": True, "results": [], "has_more": False, "error": "", "mirror": ""}
 
     def work(self, work_id):
@@ -59,7 +64,7 @@ def test_search_marks_the_locally_favorited_works(tmp_path):
 
     result = bridge.search("harry", page=2)
 
-    assert client.calls == [("search", "harry", 2)]
+    assert client.calls == [("search", "harry", 2, "", "")]
     assert [row["favorite"] for row in result["results"]] == [True, False]
 
 
@@ -206,3 +211,47 @@ def test_gui_bridge_export_writes_a_readable_file(bridge, tmp_path, monkeypatch)
 ])
 def test_gui_bridge_exposes_the_ao3_methods(bridge, method):
     assert callable(getattr(bridge, method))
+
+
+def test_search_passes_fandom_and_sort_through(tmp_path):
+    client = _StubClient(search=lambda _w, _p: {
+        "success": True, "results": [], "has_more": False, "error": "", "mirror": ""})
+    bridge = _bridge(tmp_path, client)
+    bridge.search("", page=3, fandom="鸣潮 | Wuthering Waves", sort="updated")
+    assert client.calls == [("search", "", 3, "updated", "鸣潮 | Wuthering Waves")]
+
+
+def test_browse_fandom_marks_favorites_and_rejects_empty(tmp_path):
+    client = _StubClient(search=lambda _w, _p: {
+        "success": True, "results": [{"id": "333", "title": "C"}], "has_more": False,
+        "error": "", "mirror": ""})
+    bridge = _bridge(tmp_path, client)
+    bridge.set_favorite("333", True, {"title": "C"})
+    result = bridge.browse("鸣潮", page=2, sort="posted")
+    assert client.calls == [("browse", "鸣潮", 2, "posted")]
+    assert result["results"][0]["favorite"] is True
+    empty = bridge.browse("")
+    assert empty["success"] is False and "分区" in empty["error"]
+
+
+def test_fandom_favorites_persist_and_roundtrip(tmp_path):
+    store = Ao3Store(tmp_path / "ao3.json")
+    bridge = Ao3Bridge(client=_StubClient(), store=store)
+    assert bridge.fandoms()["count"] == 0
+    assert bridge.set_fandom_favorite("原神", True)["favorite"] is True
+    assert bridge.set_fandom_favorite("鸣潮", True)["count"] == 2
+    assert bridge.fandoms()["items"][0]["name"] == "鸣潮"
+    # 重新打开文件还在
+    again = Ao3Store(tmp_path / "ao3.json")
+    assert [row["name"] for row in again.fandoms()] == ["鸣潮", "原神"]
+    assert again.is_favorite_fandom("原神") is True
+    # 取消收藏
+    assert bridge.set_fandom_favorite("原神", False)["favorite"] is False
+    assert [row["name"] for row in bridge.fandoms()["items"]] == ["鸣潮"]
+    # 导出 / 导入带上分区
+    exported = bridge.export_json()["data"]
+    assert [row["name"] for row in exported["fandoms"]] == ["鸣潮"]
+    other = Ao3Bridge(client=_StubClient(), store=Ao3Store(tmp_path / "other.json"))
+    imported = other.import_json({"favorites": [], "fandoms": [{"name": "原神"}]})
+    assert imported["success"] is True and imported["fandoms_added"] == 1
+    assert other.fandoms()["items"][0]["name"] == "原神"

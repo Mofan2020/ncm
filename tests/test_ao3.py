@@ -9,7 +9,7 @@ from __future__ import annotations
 import hashlib
 import json
 from typing import Any
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, unquote, urlparse
 
 import pytest
 
@@ -346,6 +346,48 @@ def test_search_parses_list_html_and_query() -> None:
     assert query["work_search[sort_column]"] == ["kudos_count"]
     assert query["page"] == ["2"]
     assert urlparse(url).path == "/works/search"
+
+
+def test_search_with_fandom_filter_adds_fandom_names() -> None:
+    client, _ = _client(lambda *args: FakeResponse(SEARCH_HTML))
+    out = client.search("", page=1, fandom="鸣潮 | Wuthering Waves (Video Game)")
+    assert out["success"] is True
+    url = client._session.calls[0]["url"]  # noqa: SLF001
+    query = parse_qs(urlparse(url).query)
+    assert query["work_search[fandom_names]"] == ["鸣潮 | Wuthering Waves (Video Game)"]
+    assert urlparse(url).path == "/works/search"
+
+
+def test_browse_fandom_hits_tag_works_sorted_latest() -> None:
+    client, _ = _client(lambda *args: FakeResponse(SEARCH_HTML))
+    out = client.browse("原神 | Genshin Impact (Video Game)", page=2, sort="updated")
+    assert out["success"] is True
+    assert len(out["results"]) == 2
+    url = client._session.calls[0]["url"]  # noqa: SLF001
+    parsed = urlparse(url)
+    query = parse_qs(parsed.query)
+    assert unquote(parsed.path) == "/tags/原神 | Genshin Impact (Video Game)/works"
+    assert query["work_search[sort_column]"] == ["revised_at"]
+    assert query["work_search[sort_direction]"] == ["desc"]
+    assert query["page"] == ["2"]
+
+
+def test_browse_fandom_falls_back_to_search_when_tag_404() -> None:
+    calls: list[str] = []
+
+    def handler(session: FakeSession, method: str, url: str, payload: Any) -> FakeResponse:
+        calls.append(url)
+        if "/tags/" in url:
+            return FakeResponse("not found", 404)
+        return FakeResponse(SEARCH_HTML)
+
+    client, _ = _client(handler)
+    out = client.browse("原神", page=1)
+    assert out["success"] is True
+    assert len(calls) == 2
+    fallback = urlparse(calls[1])
+    assert fallback.path == "/works/search"
+    assert parse_qs(fallback.query)["work_search[fandom_names]"] == ["原神"]
 
 
 def test_search_has_more_false_without_next_link() -> None:
@@ -766,5 +808,5 @@ def test_favorites_capped_at_1000_and_merge(tmp_path: Any) -> None:
     assert fresh.favorites()[1]["tags"] == ["x", "y"]
     assert fresh.merge_favorites([{"id": "11"}]) == 0
     state = fresh.exportable_state()
-    assert state == {"favorites": fresh.favorites()}
+    assert state == {"favorites": fresh.favorites(), "fandoms": []}
     assert Ao3Store(tmp_path / "fresh.json").exportable_state() == state

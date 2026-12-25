@@ -56,12 +56,28 @@ class Ao3Bridge:
         self.client = client or Ao3Client(mirrors=initial or None)
 
     # ---------------------------------------------------------------- 搜索
-    def search(self, keyword: str, page: int = 1) -> dict[str, Any]:
-        result = self.client.search(str(keyword or "").strip(), page=page)
+    def search(self, keyword: str, page: int = 1, fandom: str = "",
+               sort: str = "") -> dict[str, Any]:
+        result = self.client.search(str(keyword or "").strip(), page=page,
+                                    fandom=str(fandom or "").strip(),
+                                    sort=str(sort or "").strip())
+        self._mark_favorites(result)
+        return result
+
+    def browse(self, fandom: str, page: int = 1, sort: str = "") -> dict[str, Any]:
+        """不搜索，直接看某个分区下的作品（默认最新更新）。"""
+        tag = str(fandom or "").strip()
+        if not tag:
+            return {"success": False, "results": [], "has_more": False,
+                    "error": "分区不能为空", "mirror": ""}
+        result = self.client.browse(tag, page=page, sort=str(sort or "updated"))
+        self._mark_favorites(result)
+        return result
+
+    def _mark_favorites(self, result: dict[str, Any]) -> None:
         for item in result.get("results") or []:
             if isinstance(item, dict) and item.get("id"):
                 item["favorite"] = self.store.is_favorite(item["id"])
-        return result
 
     def work(self, work_id: str) -> dict[str, Any]:
         result = self.client.work(str(work_id or "").strip())
@@ -77,6 +93,26 @@ class Ao3Bridge:
     def favorites(self) -> dict[str, Any]:
         items = self.store.favorites()
         return {"success": True, "items": items, "count": len(items)}
+
+    def fandoms(self) -> dict[str, Any]:
+        items = self.store.fandoms()
+        return {"success": True, "items": items, "count": len(items)}
+
+    def set_fandom_favorite(self, fandom: str, favorite: bool = True) -> dict[str, Any]:
+        name = str(fandom or "").strip()
+        if not name:
+            return {"success": False, "error": "缺少分区名称",
+                    "favorite": False, "count": len(self.store.fandoms())}
+        ok = self.store.set_favorite_fandom(name, bool(favorite))
+        if not ok:
+            return {"success": False, "error": "分区收藏保存失败",
+                    "favorite": self.store.is_favorite_fandom(name),
+                    "count": len(self.store.fandoms())}
+        return {
+            "success": True,
+            "favorite": self.store.is_favorite_fandom(name),
+            "count": len(self.store.fandoms()),
+        }
 
     def set_favorite(self, work_id: str, favorite: bool = True,
                      meta: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -101,6 +137,7 @@ class Ao3Bridge:
                 "format": "skycmedia-ao3-favorites",
                 "version": 1,
                 "favorites": self.store.favorites(),
+                "fandoms": self.store.fandoms(),
             },
             "filename": "SkycMedia-ao3-favorites.json",
         }
@@ -115,7 +152,11 @@ class Ao3Bridge:
                 return {"success": False, "error": "文件里没有 AO3 收藏列表",
                         "added": 0, "count": len(self.store.favorites())}
             added = self.store.merge_favorites(rows)
+            fandom_rows = payload.get("fandoms")
+            fandom_added = self.store.merge_fandoms(
+                fandom_rows if isinstance(fandom_rows, list) else [])
             return {"success": True, "added": added,
+                    "fandoms_added": fandom_added,
                     "count": len(self.store.favorites())}
         return {"success": False, "error": "文件格式不正确", "added": 0,
                 "count": len(self.store.favorites())}

@@ -934,8 +934,9 @@ class Ao3Client:
         return None, "", self.last_error
 
     # ------------------------------------------------------------ 公开方法
-    def search(self, keyword: str, page: int = 1, sort: str = "") -> dict[str, Any]:
-        """搜索作品。返回 ``{success, results, has_more, error, mirror}``。"""
+    def search(self, keyword: str, page: int = 1, sort: str = "",
+               fandom: str = "") -> dict[str, Any]:
+        """搜索作品。``fandom`` 限定在某个分区（fandom 标签）里搜。"""
         empty: dict[str, Any] = {
             "success": False, "results": [], "has_more": False, "error": "", "mirror": "",
         }
@@ -945,6 +946,9 @@ class Ao3Client:
             except (TypeError, ValueError):
                 page_num = 1
             params: dict[str, str] = {"work_search[query]": str(keyword or "").strip()}
+            fandom_text = str(fandom or "").strip()
+            if fandom_text:
+                params["work_search[fandom_names]"] = fandom_text
             sort_text = str(sort or "").strip()
             if sort_text:
                 params["work_search[sort_column]"] = sort_text
@@ -965,6 +969,65 @@ class Ao3Client:
             }
         except Exception as exc:  # noqa: BLE001
             return {**empty, "error": f"搜索 AO3 失败: {exc}"}
+
+    _SORT_COLUMNS = {
+        "updated": "revised_at",
+        "revised_at": "revised_at",
+        "posted": "posted",
+        "kudos": "kudos_count",
+        "kudos_count": "kudos_count",
+        "hits": "hits_count",
+        "hits_count": "hits_count",
+    }
+
+    def browse(self, fandom: str, page: int = 1, sort: str = "updated") -> dict[str, Any]:
+        """不搜索，直接看某个分区（fandom 标签）下的作品，默认按最新更新排。"""
+        empty: dict[str, Any] = {
+            "success": False, "results": [], "has_more": False, "error": "", "mirror": "",
+        }
+        tag = str(fandom or "").strip()
+        if not tag:
+            return {**empty, "error": "分区不能为空"}
+        try:
+            try:
+                page_num = max(1, int(page))
+            except (TypeError, ValueError):
+                page_num = 1
+            sort_column = self._SORT_COLUMNS.get(str(sort or "").strip(), "revised_at")
+            params: dict[str, str] = {
+                "work_search[sort_column]": sort_column,
+                "work_search[sort_direction]": "desc",
+            }
+            if page_num > 1:
+                params["page"] = str(page_num)
+            path = (f"/tags/{urllib.parse.quote(tag, safe='')}/works?"
+                    + urllib.parse.urlencode(params))
+            resp, mirror, err = self._fetch(path)
+            # 标签页 404（用户填的是简称或别名）时退回全站搜索的 fandom 过滤
+            if resp is None and "404" in (err or ""):
+                fallback_params: dict[str, str] = {
+                    "work_search[fandom_names]": tag,
+                    "work_search[sort_column]": sort_column,
+                    "work_search[sort_direction]": "desc",
+                }
+                if page_num > 1:
+                    fallback_params["page"] = str(page_num)
+                fallback_path = ("/works/search?"
+                                 + urllib.parse.urlencode(fallback_params))
+                resp, mirror, err = self._fetch(fallback_path)
+            if resp is None:
+                return {**empty, "error": err}
+            text = getattr(resp, "text", "") or ""
+            parsed = parse_search(text)
+            return {
+                "success": True,
+                "results": parsed["results"],
+                "has_more": parsed["has_more"],
+                "error": "",
+                "mirror": mirror,
+            }
+        except Exception as exc:  # noqa: BLE001
+            return {**empty, "error": f"读取 AO3 分区失败: {exc}"}
 
     def work(self, work_id: Any) -> dict[str, Any]:
         """取作品详情（标签、统计、章节列表）。"""

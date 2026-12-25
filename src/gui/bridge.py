@@ -1395,6 +1395,25 @@ class GuiBridge:
             "tracks": tracks,
         }
 
+    def download_playlist(self, playlist_id: str = "") -> dict[str, Any]:
+        """把账号下某个歌单整单加入下载队列（不用先贴歌单链接）。
+
+        和 fetch_playlist 的区别：不需要先打开歌单、也不需要勾选曲目，
+        直接按歌单 id 取全部歌曲交给 _launch_download。
+        """
+        pid = self._extract_playlist_id(str(playlist_id or ""))
+        if not pid:
+            return {"success": False, "error_key": "playlist.invalid_input"}
+        songs = self.api.get_playlist_songs(pid) or []
+        if not songs:
+            return {
+                "success": False,
+                "error_key": ("login.login_needed"
+                              if not self.login_manager.is_logged_in
+                              else "playlist.fetch_failed"),
+            }
+        return self._launch_download(songs, {})
+
     @staticmethod
     def _track_payload(index: int, song: dict[str, Any]) -> dict[str, Any]:
         artists = song.get("artists") or song.get("ar") or []
@@ -3393,9 +3412,23 @@ class GuiBridge:
     # ------------------------------------------------------------------ AO3
     #
     # AO3 不登录：只读公开页，收藏写本地 ao3.json，镜像清单存设置。
-    def ao3_search(self, keyword: str = "", page: int = 1) -> dict[str, Any]:
-        """搜索 AO3 作品。"""
-        return self.ao3.search(keyword, page=int(page or 1))
+    def ao3_search(self, keyword: str = "", page: int = 1, fandom: str = "",
+                   sort: str = "") -> dict[str, Any]:
+        """搜索 AO3 作品；fandom 非空时只在那个分区里搜。"""
+        return self.ao3.search(keyword, page=int(page or 1), fandom=fandom, sort=sort)
+
+    def ao3_browse(self, fandom: str = "", page: int = 1, sort: str = "") -> dict[str, Any]:
+        """不搜索，直接看某个分区下的作品（默认最新更新）。"""
+        return self.ao3.browse(fandom, page=int(page or 1), sort=sort)
+
+    def ao3_fandoms(self) -> dict[str, Any]:
+        """收藏的分区（fandom）清单。"""
+        return self.ao3.fandoms()
+
+    def ao3_set_fandom_favorite(self, fandom: str = "",
+                                favorite: bool = True) -> dict[str, Any]:
+        """收藏或取消收藏一个分区。"""
+        return self.ao3.set_fandom_favorite(fandom, favorite)
 
     def ao3_work(self, work_id: str = "") -> dict[str, Any]:
         """作品详情（标签、章节列表）。"""

@@ -1278,7 +1278,9 @@
     "search_no_playlists": "No playlist matches the search",
     "search_no_albums": "No album matches the search",
     "search_no_users": "No user matches the search",
-    "search_no_songs": "No song matches the search"
+    "search_no_songs": "No song matches the search",
+    "playlist_download": "Download playlist",
+    "playlist_download_started": "Downloading playlist “{name}” ({count} tracks)"
   },
   "playlist": {
     "creator": "Creator",
@@ -1797,7 +1799,25 @@
     "mirrors_empty": "No mirror addresses yet",
     "mirrors_saved": "Mirror list saved",
     "mirrors_reset_done": "Default mirrors restored",
-    "mirrors_save_failed": "Could not save the mirror list"
+    "mirrors_save_failed": "Could not save the mirror list",
+    "tab_fandoms": "Fandoms",
+    "fandom_filter_placeholder": "Limit to a fandom (optional)",
+    "fandom_placeholder": "Fandom tag, e.g. Genshin Impact (Video Game)",
+    "fandom_browse": "Browse latest",
+    "fandom_favorites": "Favorite fandoms",
+    "fandom_favorites_empty": "No favorite fandoms yet",
+    "fandom_favorite": "Favorite this fandom",
+    "fandom_unfavorite": "Remove this fandom from favorites",
+    "fandom_favorited": "Fandom favorited",
+    "fandom_unfavorited": "Fandom removed",
+    "fandom_favorite_failed": "Could not save the fandom favorite",
+    "fandom_empty": "No works in this fandom",
+    "fandom_results_title": "Latest in {name}",
+    "sort_updated": "Recently updated",
+    "sort_posted": "Recently posted",
+    "sort_kudos": "Most kudos",
+    "sort_hits": "Most hits",
+    "browse_fandom_title": "Browse this fandom's latest works"
   },
   "xueyuan": {
     "open_failed": "Could not open the Micro Xueyuan window",
