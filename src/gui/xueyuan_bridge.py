@@ -1,16 +1,14 @@
 """Micro Xueyuan 的界面层：窗口、登录状态、离线库与同步。
 
 主窗口点「Micro Xueyuan」会打开一个独立的 hub 窗口（``xueyuan.html``），hub
-通过 ``window.pywebview.api`` 调这里的方法。站点窗口是 hub 里「进入学院」打开
-的，加载站点一次性票据换出来的登录地址，所以用户不用在客户端里输密码。
-hub 窗口和站点窗口都把本对象当 ``js_api``，站点窗口里注入的悬浮按钮会调
-:meth:`xueyuan_open_hub` 回到离线资料库。
+通过 ``window.pywebview.api`` 调这里的方法。学院页面直接嵌在 hub 窗口的主
+区域里（同一个窗口，不另开站点窗口），用一次性票据换出来的登录地址加载，
+所以用户不用在客户端里输密码；离线资料库和学院页面共用左侧导航。
 """
 from __future__ import annotations
 
 import logging
 import threading
-import time
 from typing import Any
 from urllib.parse import quote, urlparse
 
@@ -34,47 +32,6 @@ __all__ = ["XueYuanBridge"]
 
 log = logging.getLogger(__name__)
 
-#: 悬浮按钮：站点窗口右下角，点一下回到离线资料库。每两秒补一次，页面跳转
-#: 之后按钮会消失，这个循环负责把它放回去。
-_SITE_FAB_JS = r"""
-(function () {
-  if (document.getElementById('xy-offline-fab')) return true;
-  if (!document.body) return false;
-  var api = window.pywebview && window.pywebview.api;
-  if (!api || typeof api.xueyuan_open_hub !== 'function') return false;
-  var button = document.createElement('button');
-  button.id = 'xy-offline-fab';
-  button.type = 'button';
-  button.textContent = '离线资料库';
-  button.title = '打开 Micro Xueyuan 离线资料库';
-  button.style.cssText = [
-    'position:fixed', 'right:18px', 'bottom:18px', 'z-index:2147483646',
-    'padding:10px 16px', 'border-radius:999px',
-    'border:1px solid rgba(255,255,255,.32)',
-    'background:rgba(28,28,32,.74)', 'color:#fff',
-    'font-size:13px', 'font-weight:600', 'cursor:pointer',
-    'box-shadow:0 8px 24px rgba(0,0,0,.28)',
-    'backdrop-filter:blur(16px)', '-webkit-backdrop-filter:blur(16px)'
-  ].join(';');
-  button.addEventListener('click', function (event) {
-    event.preventDefault();
-    event.stopPropagation();
-    api.xueyuan_open_hub();
-  });
-  document.body.appendChild(button);
-  return true;
-})();
-"""
-
-#: 站点窗口关闭时用：清掉悬浮按钮（页面还留着的话）
-_SITE_FAB_REMOVE_JS = r"""
-(function () {
-  var button = document.getElementById('xy-offline-fab');
-  if (button && button.parentNode) button.parentNode.removeChild(button);
-})();
-"""
-
-
 class XueYuanBridge:
     """``js_api`` for the Micro Xueyuan hub, the site window and plugin windows."""
 
@@ -94,12 +51,10 @@ class XueYuanBridge:
             except Exception as exc:  # noqa: BLE001 - server may not be up yet
                 self.logger.debug("cannot hook xueyuan routes: %s", exc)
         self._hub_window: Any = None
-        self._site_window: Any = None
         self._plugin_windows: dict[str, Any] = {}
         self._lock = threading.RLock()
         self._stop = threading.Event()
         self._background_started = False
-        self._fab_threads: list[threading.Thread] = []
 
     # ---- internals --------------------------------------------------------
 
@@ -117,19 +72,16 @@ class XueYuanBridge:
         except Exception:  # noqa: BLE001 - window may already be gone
             pass
 
-    def _notify_hub(self) -> None:
-        self._evaluate(self._hub_window, "window.XueYuan && window.XueYuan.refresh && window.XueYuan.refresh();")
+    def _notify_hub(self, *, open_site: bool = False) -> None:
+        script = "window.XueYuan && window.XueYuan.refresh && window.XueYuan.refresh();"
+        if open_site:
+            script += " window.XueYuan && window.XueYuan.openSite && window.XueYuan.openSite(true);"
+        self._evaluate(self._hub_window, script)
 
     def _forget_hub(self, window: Any) -> None:
         with self._lock:
             if self._hub_window is window:
                 self._hub_window = None
-
-    def _forget_site(self, window: Any) -> None:
-        with self._lock:
-            if self._site_window is window:
-                self._site_window = None
-        self._evaluate(window, _SITE_FAB_REMOVE_JS)
 
     def _forget_plugin(self, plugin_id: str, window: Any) -> None:
         with self._lock:
@@ -179,7 +131,6 @@ class XueYuanBridge:
             "last_sync_at": self.offline.get("last_sync_at"),
             "last_sync_error": self.offline.get("last_sync_error") or "",
             "has_hub": self._hub_window is not None,
-            "has_site": self._site_window is not None,
         }
 
     def _apply_site(self, site: str, ignore_ssl: bool, *, clear_auth: bool | None = None) -> None:
@@ -238,6 +189,12 @@ class XueYuanBridge:
                         result = self.sync_now()
                         if result.get("success"):
                             self._notify_hub()
+                    # 心跳：让网页端的「已登录的 SkyCMedia 客户端」能看到这台设备在线
+                    try:
+                        self.client.presence(self.store.token)
+                    except XueYuanError as exc:
+                        if exc.status in AUTH_ERROR_STATUSES:
+                            self._handle_error(exc)
             except Exception as exc:  # noqa: BLE001 - a failed tick is retried later
                 self.logger.debug("auto sync tick failed: %s", exc)
             if self._stop.wait(60.0):
@@ -258,6 +215,11 @@ class XueYuanBridge:
         url = media.ui_url("xueyuan.html")
         if not url:
             return {"success": False, "error": "本地界面服务还没有启动"}
+        if self.store.ignore_ssl:
+            try:
+                webview.settings["IGNORE_SSL_ERRORS"] = True
+            except Exception:  # noqa: BLE001 - older backends have no such switch
+                pass
         try:
             window = webview.create_window(
                 title="Micro Xueyuan",
@@ -279,20 +241,12 @@ class XueYuanBridge:
             pass
         return {"success": True}
 
-    def open_site_window(self) -> dict[str, Any]:
-        """Open the site in its own window with a fresh one-time ticket."""
+    def site_enter_url(self) -> dict[str, Any]:
+        """用设备凭据换一次性网页登录地址，交给同一个窗口里的学院 iframe 加载。"""
         if not self.store.site_url:
             return {"success": False, "error": "请先设置站点地址", "need_setup": True}
         if not self.store.logged_in:
             return {"success": False, "error": "请先登录", "need_login": True}
-        webview = self._webview()
-        media = self._media()
-        if webview is None or media is None:
-            return {"success": False, "error": "窗口模块不可用"}
-        with self._lock:
-            if self._site_window is not None:
-                self._restore_window(self._site_window)
-                return {"success": True, "existing": True}
         try:
             ticket = self.client.session_ticket(self.store.token)
         except XueYuanError as exc:
@@ -300,60 +254,15 @@ class XueYuanBridge:
         enter_url = str(ticket.get("enter_url") or "")
         if not enter_url:
             return {"success": False, "error": "站点没有返回登录地址"}
-        host = urlparse(self.store.site_url).netloc or self.store.site_url
         if self.store.ignore_ssl:
-            try:
-                webview.settings["IGNORE_SSL_ERRORS"] = True
-            except Exception:  # noqa: BLE001
-                pass
-        try:
-            window = webview.create_window(
-                title=f"Micro Xueyuan · {host}",
-                url=enter_url,
-                js_api=self,
-                width=1220,
-                height=840,
-                min_size=(760, 520),
-                resizable=True,
-            )
-        except Exception as exc:  # noqa: BLE001
-            self.logger.warning("could not open the xueyuan site window: %s", exc)
-            return {"success": False, "error": f"打开窗口失败：{exc}"}
-        finally:
-            if not self.store.ignore_ssl:
+            webview = self._webview()
+            if webview is not None:
                 try:
-                    webview.settings["IGNORE_SSL_ERRORS"] = False
-                except Exception:  # noqa: BLE001
+                    webview.settings["IGNORE_SSL_ERRORS"] = True
+                except Exception:  # noqa: BLE001 - older backends have no such switch
                     pass
-        with self._lock:
-            self._site_window = window
-        try:
-            window.events.closed += lambda: self._forget_site(window)
-        except Exception:  # noqa: BLE001
-            pass
-        self._start_fab_injector(window)
-        return {"success": True}
-
-    def _start_fab_injector(self, window: Any) -> None:
-        def loop() -> None:
-            # Give the page time to load, then keep re-adding the button after
-            # navigations.  Stop when the window is closed (evaluate fails)
-            # or after ~10 minutes; the button is a convenience, not a leak.
-            deadline = time.time() + 600
-            while time.time() < deadline and not self._stop.is_set():
-                with self._lock:
-                    alive = self._site_window is window
-                if not alive:
-                    return
-                try:
-                    window.evaluate_js(_SITE_FAB_JS)
-                except Exception:  # noqa: BLE001 - page still loading
-                    pass
-                time.sleep(2.0)
-
-        thread = threading.Thread(target=loop, daemon=True, name="xueyuan-fab")
-        thread.start()
-        self._fab_threads.append(thread)
+        host = urlparse(self.store.site_url).netloc or self.store.site_url
+        return {"success": True, "url": enter_url, "host": host}
 
     def open_plugin_window(self, plugin_id: str, page: str = "") -> dict[str, Any]:
         plugin_id = str(plugin_id or "")
@@ -485,10 +394,11 @@ class XueYuanBridge:
             self._refresh_overview_inner()
         except XueYuanError as exc:
             self.logger.info("overview refresh after login failed: %s", exc.message)
-        self._notify_hub()
         payload = self._state_payload()
-        if open_site:
-            payload["site"] = self.open_site_window()
+        payload["open_site"] = bool(open_site)
+        if open_site and self._hub_window is None:
+            self.open_window()
+        self._notify_hub(open_site=open_site)
         return payload
 
     def handle_deep_link(self, url: str) -> dict[str, Any]:
@@ -502,7 +412,7 @@ class XueYuanBridge:
         if not self.store.site_url:
             return {"success": False, "error": "请先在 Micro Xueyuan 里设置站点地址"}
         result = self._complete_login(code, open_site=True)
-        if not result.get("success") and not result.get("site"):
+        if not result.get("success"):
             # Still make sure the user sees the window when the link fails.
             self.open_window()
             self._notify_hub()
@@ -527,14 +437,6 @@ class XueYuanBridge:
             except XueYuanError:
                 pass
         self._clear_auth()
-        with self._lock:
-            site_window = self._site_window
-            self._site_window = None
-        if site_window is not None:
-            try:
-                site_window.destroy()
-            except Exception:  # noqa: BLE001 - already closed
-                pass
         self._notify_hub()
         return self._state_payload()
 

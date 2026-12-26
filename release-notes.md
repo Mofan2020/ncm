@@ -1,9 +1,10 @@
-## SkycMedia v3.45.0 - Pre-release
+## SkycMedia v3.46.0 - Pre-release
 
 ### 本次更新中添加了下列功能：
 
-- Micro Xueyuan 离线课程与题目正文改用与星空学园站点相同的 Markdown 引擎，支持 SVG、LaTeX 公式（KaTeX）与 Mermaid 图表
+- Micro Xueyuan 的离线资料库与星空学园页面合到同一个窗口：学院页面直接嵌在主区域，左侧导航随时切换离线内容和学院页面，不再另开站点窗口
+- 登录后的客户端会定时向星空学园报到，网页端顶栏与账号页可以随时看到已登录的 SkyCMedia 客户端及其在线状态
 
 ### 本次更新中修复了下列问题：
 
-- 修复 Micro Xueyuan 下载课程、题库、资料或插件完成后，登录状态还在却被退回连接设置页的问题
+- 修复 Micro Xueyuan 部分 LaTeX 公式（主要是根号）不显示的问题

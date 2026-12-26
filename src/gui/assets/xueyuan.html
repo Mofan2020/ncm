@@ -91,6 +91,11 @@
   .topbar h2 { margin: 0; font-size: 20px; letter-spacing: -.02em; }
   .topbar .spacer { flex: 1; }
   .content { flex: 1; overflow-y: auto; padding: 6px 24px 32px; }
+  /* 进入学院与离线资料库同处一个窗口：站点页面直接占满右侧主区域 */
+  .site-host { flex: 1; min-height: 0; display: flex; }
+  .site-host[hidden] { display: none; }
+  .site-frame { flex: 1; width: 100%; height: 100%; border: 0; background: #fff; }
+  .main.site-mode .topbar, .main.site-mode .content { display: none; }
   .card {
     background: var(--panel); border: 1px solid var(--stroke); border-radius: var(--radius);
     padding: 18px 20px; box-shadow: var(--shadow);
@@ -191,7 +196,9 @@
   .md pre code { background: transparent; padding: 0; }
   .md blockquote { margin: 0 0 10px; padding: 6px 12px; border-left: 3px solid var(--accent); border-radius: 0 8px 8px 0; background: var(--chip); color: var(--muted); }
   .md img { max-width: 100%; border-radius: 10px; margin: 6px 0; cursor: zoom-in; }
-  .md svg { max-width: 100%; height: auto; }
+  /* 只约束正文里自己写的 SVG 和 Mermaid 图；KaTeX 根号用内联 SVG 画，改它的 height 会让根号消失 */
+  .md > svg, .md p > svg { max-width: 100%; height: auto; }
+  .md .mermaid svg { max-width: 100%; height: auto; }
   .md table { display: block; width: 100%; border-collapse: collapse; margin-bottom: 12px; overflow-x: auto; font-size: 13px; }
   .md td, .md th { border: 1px solid var(--stroke); padding: 7px 11px; text-align: left; }
   .md th { background: var(--chip); font-weight: 600; }
@@ -263,6 +270,9 @@
     </div>
     <div class="content" id="xy-content">
       <div class="empty">正在加载…</div>
+    </div>
+    <div class="site-host" id="xy-site-host" hidden>
+      <iframe id="xy-site-frame" class="site-frame" title="星空学园" src="about:blank"></iframe>
     </div>
   </main>
 </div>

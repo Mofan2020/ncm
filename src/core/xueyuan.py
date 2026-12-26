@@ -18,6 +18,7 @@ from __future__ import annotations
 import base64
 import json
 import os
+import platform
 import re
 import shutil
 import sys
@@ -38,6 +39,16 @@ SECRET_PREFIX = "xysky1."
 URL_SCHEME = "skycmedia"
 URL_SCHEME_HOST = "xueyuan"
 DEVICE_LABEL = "SkyCMedia"
+
+
+def device_label() -> str:
+    """登录时告诉站点这台客户端在哪类系统上，网页端设备列表里能区分开。"""
+    system = platform.system()
+    if system == "Darwin":
+        return "SkyCMedia · macOS"
+    if system == "Windows":
+        return "SkyCMedia · Windows"
+    return f"SkyCMedia · {system or 'Desktop'}"
 
 #: The site answers with these when the device token is gone (logged out,
 #: kicked from the device list, password changed, or the admin turned the
@@ -280,7 +291,7 @@ class XueYuanClient:
     def exchange_code(self, code: str) -> dict[str, Any]:
         return self._request(
             "POST", "/api/skycmedia/link/exchange",
-            json_body={"code": code, "label": DEVICE_LABEL},
+            json_body={"code": code, "label": device_label()},
         )
 
     def test_site(self) -> dict[str, Any]:
@@ -294,6 +305,10 @@ class XueYuanClient:
 
     def me(self, token: str) -> dict[str, Any]:
         return self._request("GET", "/api/skycmedia/v1/me", token=token)
+
+    def presence(self, token: str) -> dict[str, Any]:
+        """心跳：刷新设备最近活动时间，网页端据此显示客户端在线。"""
+        return self._request("GET", "/api/skycmedia/v1/presence", token=token, timeout=10)
 
     def session_ticket(self, token: str) -> dict[str, Any]:
         return self._request("POST", "/api/skycmedia/v1/session-ticket", token=token, json_body={})

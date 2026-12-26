@@ -21,6 +21,8 @@
     loginTimer: null,
     busy: {},
     ready: false,
+    siteLoaded: false,
+    siteUrl: '',
   };
 
   // ---- 小工具 -------------------------------------------------------------
@@ -151,7 +153,7 @@
     const pending = (S.state && S.state.pending) || 0;
     return {
       groups: [
-        { title: '学院', items: [{ view: 'overview', label: '概览', icon: '⌂' }, { action: 'open-site', label: '进入学院', icon: '↗' }] },
+        { title: '学院', items: [{ view: 'site', label: '进入学院', icon: '↗' }, { view: 'overview', label: '概览', icon: '⌂' }] },
         {
           title: '离线资料库',
           items: [
@@ -200,7 +202,7 @@
   }
 
   const TITLES = {
-    setup: '连接设置', login: '登录学院', overview: '概览', courses: '课程', banks: '题库',
+    setup: '连接设置', login: '登录学院', site: '星空学园', overview: '概览', courses: '课程', banks: '题库',
     library: '资料', plugins: '插件', game: '游戏', notes: '笔记', todos: '待办',
     checkin: '打卡', sync: '同步队列',
   };
@@ -330,9 +332,9 @@
       const payload = await call('login_with_secret', text.trim());
       if (payload.success === false) { toast(payload.error || '登录失败', 'error'); return; }
       applyPayload(payload);
-      S.view = 'overview';
       toast('登录成功', 'ok');
       await refresh();
+      await openSite(true);
     } catch (err) { toast(err.message || String(err), 'error'); }
   }
 
@@ -345,9 +347,9 @@
         if (state && state.logged_in) {
           stopLoginPolling();
           applyPayload(state);
-          S.view = 'overview';
           await refresh();
           toast('登录成功', 'ok');
+          await openSite(true);
         }
       } catch (err) { /* 轮询失败就等下一轮 */ }
     }, 3000);
@@ -421,7 +423,7 @@
       const payload = await call('refresh_login');
       if (payload.success === false) {
         toast(payload.error || '登录状态已失效', 'error');
-        if (payload.need_login) { S.view = 'login'; }
+        if (payload.need_login) { resetSiteFrame(); S.view = 'login'; }
       } else {
         applyPayload(payload);
         toast('登录状态有效', 'ok');
@@ -1679,6 +1681,7 @@
       const payload = await call('set_site', url, ignoreSsl);
       if (payload.success === false) { toast(payload.error || '保存失败', 'error'); return; }
       applyPayload(payload);
+      resetSiteFrame();
       S.modal = null;
       toast('设置已保存', 'ok');
       await reloadOffline();
@@ -1699,26 +1702,51 @@
 
   // ---- 渲染入口 -------------------------------------------------------------
 
+  function setSiteVisible(visible) {
+    const content = $('#xy-content');
+    const host = $('#xy-site-host');
+    const main = $('.main');
+    if (content) content.hidden = !!visible;
+    if (host) host.hidden = !visible;
+    if (main) main.classList.toggle('site-mode', !!visible);
+  }
+
+  function resetSiteFrame() {
+    const frame = $('#xy-site-frame');
+    S.siteLoaded = false;
+    S.siteUrl = '';
+    if (frame) frame.src = 'about:blank';
+  }
+
   function renderContent() {
     const content = $('#xy-content');
     const state = S.state || {};
     if (!S.ready || !state) {
+      setSiteVisible(false);
       content.innerHTML = '<div class="empty">正在加载…</div>';
       return;
     }
     if (!state.configured) {
       if (S.view !== 'setup') S.view = 'setup';
+      setSiteVisible(false);
       content.innerHTML = viewSetup();
       return;
     }
     if (!state.logged_in) {
+      if (S.siteLoaded) resetSiteFrame();
       if (S.view !== 'login' && S.view !== 'setup') S.view = 'login';
+      setSiteVisible(false);
       content.innerHTML = S.view === 'setup' ? viewSetup() : viewLogin();
       if (S.view === 'login') startLoginPolling(); else stopLoginPolling();
       return;
     }
     stopLoginPolling();
     if (S.view === 'setup') S.view = 'overview';
+    if (S.view === 'site') {
+      setSiteVisible(true);
+      return;
+    }
+    setSiteVisible(false);
     switch (S.view) {
       case 'overview': content.innerHTML = viewOverview(); break;
       case 'courses': content.innerHTML = viewCourses(); break;
@@ -1747,20 +1775,45 @@
 
   // ---- 事件 -----------------------------------------------------------------
 
-  async function openSite() {
+  async function openSite(force) {
+    const frame = $('#xy-site-frame');
+    if (!frame) return;
+    if (!force && S.siteLoaded && S.siteUrl) {
+      S.view = 'site';
+      render();
+      return;
+    }
     try {
-      const payload = await call('open_site_window');
-      if (payload.success === false) {
-        if (payload.need_login) { S.view = 'login'; render(); }
-        toast(payload.error || '打不开学院', 'error');
+      const payload = await call('site_enter_url');
+      if (!payload || payload.success === false) {
+        const failed = payload || {};
+        if (failed.need_login) {
+          S.view = 'login';
+          await refresh();
+        } else {
+          toast(failed.error || '打不开学院', 'error');
+          if (S.view === 'site') S.view = 'overview';
+        }
+        render();
+        return;
       }
-    } catch (err) { toast(err.message || String(err), 'error'); }
+      if (!S.state || !S.state.logged_in) await refresh();
+      S.siteUrl = payload.url;
+      S.siteLoaded = true;
+      frame.src = payload.url;
+      S.view = 'site';
+      render();
+    } catch (err) {
+      toast(err.message || String(err), 'error');
+      if (S.view === 'site' && !S.siteLoaded) { S.view = 'overview'; render(); }
+    }
   }
 
   async function logout() {
     try {
       const payload = await call('logout');
       if (payload.success !== false) applyPayload(payload);
+      resetSiteFrame();
       S.modal = null;
       S.view = S.state && S.state.configured ? 'login' : 'setup';
       S.reader = null; S.quiz = null; S.game = null;
@@ -1772,6 +1825,14 @@
 
   const ACTIONS = {
     'nav': (d) => {
+      if (d.view === 'site') {
+        // 已经站在学院页时再点一次 = 刷新站点页面；从离线库切过去就复用已加载的页面
+        if (S.view === 'site') { openSite(true); return; }
+        S.view = 'site';
+        render();
+        if (!S.siteLoaded) openSite(false);
+        return;
+      }
       S.view = d.view;
       if (d.view !== 'notes') S.noteDraft = null;
       render();
@@ -1887,15 +1948,24 @@
       const state = S.state || {};
       if (!state.configured) S.view = 'setup';
       else if (!state.logged_in) S.view = 'login';
-      else S.view = 'overview';
+      else S.view = 'site';
       render();
-      if (state.logged_in) refreshOverview();
+      if (state.logged_in) {
+        refreshOverview();
+        openSite(false);
+      }
     } catch (err) {
       S.ready = true;
       render();
       toast(err.message || String(err), 'error');
     }
   }
+
+  // 主窗口、深链接登录后由桥接脚本调这里刷新状态或切到学院页
+  window.XueYuan = {
+    refresh: async function () { await refresh(); },
+    openSite: function (force) { return openSite(Boolean(force)); },
+  };
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
   else boot();

@@ -356,8 +356,8 @@ def test_bridge_setup_and_login_flow(isolated_home, monkeypatch):
     saved = bridge.set_site("xueyuan.skyc8266.uk", False)
     assert saved["configured"] is True and saved["site_url"] == OFFICIAL_SITE
 
-    # 未登录时开站点窗口：要求先登录
-    res = bridge.open_site_window()
+    # 未登录时请求学院页面地址：要求先登录
+    res = bridge.site_enter_url()
     assert res["success"] is False and res["need_login"] is True
 
     monkeypatch.setattr(bridge.client, "exchange_code", lambda code: {
@@ -373,20 +373,20 @@ def test_bridge_setup_and_login_flow(isolated_home, monkeypatch):
     assert login["user"]["username"] == "star"
 
     monkeypatch.setattr(bridge.client, "session_ticket", lambda token: {"enter_url": "https://xueyuan.skyc8266.uk/skycmedia/enter?ticket=t"})
-    opened = bridge.open_site_window()
-    assert opened["success"] is True
-    assert gui._webview_module.created[-1]["url"].endswith("ticket=t")
-    assert gui._webview_module.settings.get("IGNORE_SSL_ERRORS") is False
-
-    # 再次调用不会重开窗口
-    again = bridge.open_site_window()
-    assert again.get("existing") is True
-    assert len(gui._webview_module.created) == 1
+    site = bridge.site_enter_url()
+    assert site["success"] is True
+    assert site["url"].endswith("ticket=t")
+    assert site["host"] == "xueyuan.skyc8266.uk"
+    # 学院页面嵌在 hub 窗口里，不再另开站点窗口
+    assert gui._webview_module.created == []
 
     # hub 窗口
     hub = bridge.open_window()
     assert hub["success"] is True
     assert gui._webview_module.created[-1]["title"] == "Micro Xueyuan"
+    again = bridge.open_window()
+    assert again.get("existing") is True
+    assert len(gui._webview_module.created) == 1
 
 
 def test_bridge_handle_deep_link_and_ssl_setting(isolated_home, monkeypatch):
@@ -405,6 +405,9 @@ def test_bridge_handle_deep_link_and_ssl_setting(isolated_home, monkeypatch):
     result = bridge.handle_deep_link(build_deep_link("https://xueyuan.test", "abc"))
     assert result["success"] is True and result["logged_in"] is True
     assert exchanges == ["abc"]
+    assert result["open_site"] is True
+    # 深链接登录后自动打开 hub 窗口，学院页在其中加载
+    assert gui._webview_module.created[-1]["title"] == "Micro Xueyuan"
     assert gui._webview_module.settings.get("IGNORE_SSL_ERRORS") is True
 
 
@@ -505,3 +508,31 @@ def test_xueyuan_client_parses_api_errors(monkeypatch, store):
     with pytest.raises(XueYuanError) as info:
         client.me("xysk_bad")
     assert info.value.status == 401 and "设备凭据无效" in info.value.message
+
+
+def test_client_presence_hits_presence_endpoint(monkeypatch, store):
+    from src.core.xueyuan import XueYuanClient
+
+    store.update(site_url="https://xueyuan.test", token="xysk_t")
+    seen = {}
+
+    class Resp:
+        ok = True
+        status_code = 200
+        content = b""
+
+        def json(self):
+            return {"ok": True, "online": True}
+
+    def fake(method, url, **kwargs):
+        seen["method"] = method
+        seen["url"] = url
+        seen["headers"] = kwargs.get("headers")
+        return Resp()
+
+    monkeypatch.setattr("src.core.xueyuan.requests.request", fake)
+    out = XueYuanClient(store).presence("xysk_t")
+    assert out["online"] is True
+    assert seen["method"] == "GET"
+    assert seen["url"] == "https://xueyuan.test/api/skycmedia/v1/presence"
+    assert seen["headers"]["Authorization"] == "Bearer xysk_t"
