@@ -23,6 +23,8 @@
     ready: false,
     siteLoaded: false,
     siteUrl: '',
+    portalPending: false,
+    portalError: '',
   };
 
   // ---- 小工具 -------------------------------------------------------------
@@ -202,7 +204,7 @@
   }
 
   const TITLES = {
-    setup: '连接设置', login: '登录学院', site: '星空学园', overview: '概览', courses: '课程', banks: '题库',
+    setup: '连接设置', login: '登录学院', site: '星空学园', portal: '打开星空学园', overview: '概览', courses: '课程', banks: '题库',
     library: '资料', plugins: '插件', game: '游戏', notes: '笔记', todos: '待办',
     checkin: '打卡', sync: '同步队列',
   };
@@ -334,7 +336,7 @@
       applyPayload(payload);
       toast('登录成功', 'ok');
       await refresh();
-      await openSite(true);
+      await openPortal();
     } catch (err) { toast(err.message || String(err), 'error'); }
   }
 
@@ -349,7 +351,7 @@
           applyPayload(state);
           await refresh();
           toast('登录成功', 'ok');
-          await openSite(true);
+          await openPortal();
         }
       } catch (err) { /* 轮询失败就等下一轮 */ }
     }, 3000);
@@ -1742,6 +1744,21 @@
     }
     stopLoginPolling();
     if (S.view === 'setup') S.view = 'overview';
+    if (S.view === 'portal') {
+      setSiteVisible(false);
+      const detail = S.portalError
+        ? '<p class="small" style="color:var(--danger)">' + esc(S.portalError) + '</p>'
+        : '<p class="small muted">正在请求星空学园登录地址；离线时会打开本地保存的离线专用代码。</p>';
+      content.innerHTML = `<section class="card">
+        <h3>${S.portalPending ? '正在打开星空学园…' : '打不开星空学园'}</h3>
+        ${detail}
+        <div class="row" style="margin-top:12px">
+          <button type="button" class="btn" data-act="open-portal"${S.portalPending ? ' disabled' : ''}>重试</button>
+          <button type="button" class="btn secondary" data-act="open-setup">站点设置</button>
+        </div>
+      </section>`;
+      return;
+    }
     if (S.view === 'site') {
       setSiteVisible(true);
       return;
@@ -1767,6 +1784,8 @@
 
   function render() {
     if (!S.ready) return;
+    const shell = $('#app');
+    if (shell) shell.classList.toggle('portal-mode', S.view === 'portal' || S.view === 'site');
     renderSidebar();
     renderTopbar();
     renderContent();
@@ -1774,6 +1793,37 @@
   }
 
   // ---- 事件 -----------------------------------------------------------------
+
+  async function openPortal() {
+    S.view = 'portal';
+    S.portalPending = true;
+    S.portalError = '';
+    render();
+    try {
+      const payload = await call('portal_target');
+      if (payload && payload.success && payload.url) {
+        window.location.href = payload.url;
+        return;
+      }
+      S.portalPending = false;
+      if (payload && payload.need_login) {
+        await refresh();
+        S.view = 'login';
+        render();
+        return;
+      }
+      if (payload && payload.need_setup) {
+        S.view = 'setup';
+        render();
+        return;
+      }
+      S.portalError = (payload && payload.error) || '无法打开星空学园';
+    } catch (err) {
+      S.portalPending = false;
+      S.portalError = err && err.message ? err.message : String(err);
+    }
+    render();
+  }
 
   async function openSite(force) {
     const frame = $('#xy-site-frame');
@@ -1837,7 +1887,8 @@
       if (d.view !== 'notes') S.noteDraft = null;
       render();
     },
-    'open-site': openSite,
+    'open-site': openPortal,
+    'open-portal': openPortal,
     'refresh-overview': refreshOverview,
     'sync-now': syncNow,
     'setup-save': setupSave,
@@ -1948,11 +1999,10 @@
       const state = S.state || {};
       if (!state.configured) S.view = 'setup';
       else if (!state.logged_in) S.view = 'login';
-      else S.view = 'site';
+      else S.view = 'portal';
       render();
       if (state.logged_in) {
-        refreshOverview();
-        openSite(false);
+        openPortal();
       }
     } catch (err) {
       S.ready = true;
@@ -1964,7 +2014,8 @@
   // 主窗口、深链接登录后由桥接脚本调这里刷新状态或切到学院页
   window.XueYuan = {
     refresh: async function () { await refresh(); },
-    openSite: function (force) { return openSite(Boolean(force)); },
+    openSite: function () { return openPortal(); },
+    portal: function () { return openPortal(); },
   };
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);

@@ -16,6 +16,7 @@ already running instance).
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 import os
 import platform
@@ -309,6 +310,14 @@ class XueYuanClient:
     def presence(self, token: str) -> dict[str, Any]:
         """心跳：刷新设备最近活动时间，网页端据此显示客户端在线。"""
         return self._request("GET", "/api/skycmedia/v1/presence", token=token, timeout=10)
+
+    def bundle_manifest(self, token: str) -> dict[str, Any]:
+        """离线专用代码的版本清单，用来判断本地那份是否最新。"""
+        return self._request("GET", "/api/skycmedia/v1/bundle/manifest", token=token, timeout=20)
+
+    def bundle(self, token: str) -> dict[str, Any]:
+        """下载离线专用代码（HTML / CSS / JS），不是站点全量源码。"""
+        return self._request("GET", "/api/skycmedia/v1/bundle", token=token, timeout=60)
 
     def session_ticket(self, token: str) -> dict[str, Any]:
         return self._request("POST", "/api/skycmedia/v1/session-ticket", token=token, json_body={})
@@ -1400,6 +1409,104 @@ _PLUGIN_FETCH_SHIM = r"""
 # ---------------------------------------------------------------------------
 #  URL scheme helpers
 # ---------------------------------------------------------------------------
+
+
+class XueYuanBundle:
+    """本地保存服务器下发的离线专用代码，并按内容哈希判断版本。"""
+
+    REQUIRED_FILES = ("index.html", "offline.css", "offline.js", "inject.js", "site.css", "rail.css")
+
+    def __init__(self, offline: XueYuanOffline) -> None:
+        self.offline = offline
+        self.root = offline.root / "bundle"
+        self.meta_path = offline.root / "bundle.json"
+        self._lock = threading.RLock()
+
+    def _meta(self) -> dict[str, Any]:
+        try:
+            data = json.loads(self.meta_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+        return data if isinstance(data, dict) else {}
+
+    def version(self) -> str:
+        return str(self._meta().get("version") or "")
+
+    def hash_value(self) -> str:
+        return str(self._meta().get("hash") or "")
+
+    def installed(self) -> bool:
+        if not self.hash_value():
+            return False
+        return all((self.root / name).is_file() for name in self.REQUIRED_FILES)
+
+    def files(self) -> dict[str, str]:
+        out: dict[str, str] = {}
+        if not self.root.is_dir():
+            return out
+        for path in sorted(self.root.iterdir()):
+            if path.is_file():
+                try:
+                    out[path.name] = path.read_text(encoding="utf-8")
+                except OSError:
+                    continue
+        return out
+
+    @staticmethod
+    def compute_hash(files: dict[str, str]) -> str:
+        digest = hashlib.sha256()
+        for name in sorted(files):
+            digest.update(name.encode("utf-8"))
+            digest.update(b"\0")
+            digest.update(files[name].encode("utf-8"))
+            digest.update(b"\0")
+        return digest.hexdigest()
+
+    def install(self, payload: dict[str, Any]) -> bool:
+        raw = payload.get("files")
+        if not isinstance(raw, dict):
+            return False
+        files = {str(name): str(content) for name, content in raw.items()}
+        if any(not name or "/" in name or "\\" in name or name in (".", "..") for name in files):
+            return False
+        if not all(name in files for name in self.REQUIRED_FILES):
+            return False
+        digest = self.compute_hash(files)
+        expected = str(payload.get("hash") or "")
+        if expected and expected != digest:
+            raise ValueError("离线专用代码校验和不一致")
+        version = str(payload.get("version") or digest[:12])
+        with self._lock:
+            parent = self.root.parent
+            parent.mkdir(parents=True, exist_ok=True)
+            tmp = parent / ("bundle.tmp-" + uuid.uuid4().hex[:8])
+            old = parent / ("bundle.old-" + uuid.uuid4().hex[:8])
+            shutil.rmtree(tmp, ignore_errors=True)
+            tmp.mkdir(parents=True, exist_ok=True)
+            try:
+                for name, content in files.items():
+                    (tmp / name).write_text(content, encoding="utf-8")
+                if self.root.exists():
+                    self.root.rename(old)
+                try:
+                    tmp.rename(self.root)
+                except OSError:
+                    if old.exists() and not self.root.exists():
+                        old.rename(self.root)
+                    raise
+                shutil.rmtree(old, ignore_errors=True)
+                meta = {
+                    "version": version,
+                    "hash": digest,
+                    "files": sorted(files),
+                    "updated_at": _now_iso(),
+                }
+                tmp_meta = self.meta_path.with_suffix(".json.tmp")
+                tmp_meta.write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
+                os.replace(tmp_meta, self.meta_path)
+            finally:
+                shutil.rmtree(tmp, ignore_errors=True)
+        return True
 
 
 def instance_file_path() -> Path:

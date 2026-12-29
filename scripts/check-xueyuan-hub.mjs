@@ -139,11 +139,11 @@ function checkMarkdown() {
     assert.ok(inline.includes('<strong>粗体</strong>'), 'inline option markdown should render');
     assert.ok(inline.includes('$x^2$'), 'inline option formula delimiters should survive');
     assert.ok(source.includes('enhanceMarkdown(content)'), 'enhanceMarkdown should run after each render');
-    // 离线资料库和学院页面同处一个窗口：学院在 iframe 里，不再开独立站点窗口
-    assert.ok(html.includes('id="xy-site-frame"'), 'hub should own the site iframe');
-    assert.ok(source.includes("call('site_enter_url')"), 'hub should ask for the one-time enter url');
-    assert.ok(!source.includes("call('open_site_window')"), 'separate site window should be gone');
-    assert.ok(source.includes("view: 'site'"), 'sidebar should have the 进入学院 view');
+    // 登录后直接进星空学园页面；离线专用代码由服务器下发并注入站点，不再用 iframe 壳
+    assert.ok(!html.includes('id="xy-site-frame"'), 'hub shell should no longer embed the site');
+    assert.ok(source.includes("call('portal_target')"), 'hub should ask the bridge where to go');
+    assert.ok(source.includes('function openPortal'), 'hub should have a portal redirect');
+    assert.ok(source.includes('data-act="open-portal"'), 'portal error should offer retry');
     assert.ok(source.includes('window.XueYuan ='), 'hub should expose refresh/openSite to the bridge');
     // KaTeX 的根号是内联 SVG；通用的 .md svg { height: auto } 会把根号压成一条线
     assert.ok(!html.includes('.md svg { max-width: 100%; height: auto; }'),

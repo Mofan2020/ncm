@@ -1,14 +1,17 @@
 """Micro Xueyuan 的界面层：窗口、登录状态、离线库与同步。
 
-主窗口点「Micro Xueyuan」会打开一个独立的 hub 窗口（``xueyuan.html``），hub
-通过 ``window.pywebview.api`` 调这里的方法。学院页面直接嵌在 hub 窗口的主
-区域里（同一个窗口，不另开站点窗口），用一次性票据换出来的登录地址加载，
-所以用户不用在客户端里输密码；离线资料库和学院页面共用左侧导航。
+主窗口点「Micro Xueyuan」会打开一个窗口：未配置或未登录时显示连接/登录页
+（``xueyuan.html``），登录后直接进入星空学园站点。站点页面会注入服务器下发的
+离线专用代码（CSS / JS / HTML），在站点自己的顶栏与侧栏里提供离线资料库；
+离线时同一个窗口改载本地保存的专用代码页面。专用代码登录后自动下载，并定时
+比对服务器版本，不是站点全量代码。
 """
 from __future__ import annotations
 
+import json
 import logging
 import threading
+import time
 from typing import Any
 from urllib.parse import quote, urlparse
 
@@ -18,6 +21,7 @@ from src.core.xueyuan import (
     AUTH_ERROR_STATUSES,
     DEVICE_LABEL,
     OFFICIAL_SITE,
+    XueYuanBundle,
     XueYuanClient,
     XueYuanError,
     XueYuanOffline,
@@ -41,6 +45,7 @@ class XueYuanBridge:
         self.store = XueYuanStore()
         self.client = XueYuanClient(self.store)
         self.offline = XueYuanOffline(self.store)
+        self.bundle = XueYuanBundle(self.offline)
         if self.store.site_url:
             self.offline.reset_for_site(self.store.site_url)
         media = getattr(gui, "media", None)
@@ -53,6 +58,8 @@ class XueYuanBridge:
         self._hub_window: Any = None
         self._plugin_windows: dict[str, Any] = {}
         self._lock = threading.RLock()
+        self._bundle_lock = threading.RLock()
+        self._bundle_checked_at = 0.0
         self._stop = threading.Event()
         self._background_started = False
 
@@ -73,7 +80,12 @@ class XueYuanBridge:
             pass
 
     def _notify_hub(self, *, open_site: bool = False) -> None:
-        script = "window.XueYuan && window.XueYuan.refresh && window.XueYuan.refresh();"
+        script = (
+            "(() => {"
+            " if (window.SkycOffline && window.SkycOffline.refresh) window.SkycOffline.refresh();"
+            " if (window.XueYuan && window.XueYuan.refresh) window.XueYuan.refresh();"
+            "})();"
+        )
         if open_site:
             script += " window.XueYuan && window.XueYuan.openSite && window.XueYuan.openSite(true);"
         self._evaluate(self._hub_window, script)
@@ -131,6 +143,8 @@ class XueYuanBridge:
             "last_sync_at": self.offline.get("last_sync_at"),
             "last_sync_error": self.offline.get("last_sync_error") or "",
             "has_hub": self._hub_window is not None,
+            "bundle_installed": self.bundle.installed(),
+            "bundle_version": self.bundle.version() if self.bundle.installed() else "",
         }
 
     def _apply_site(self, site: str, ignore_ssl: bool, *, clear_auth: bool | None = None) -> None:
@@ -141,6 +155,11 @@ class XueYuanBridge:
                 fields[key] = None
             self.store.update(**fields)
             self.offline.reset_for_site(site)
+            try:
+                self.bundle.meta_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+            self._bundle_checked_at = 0.0
             media = self._media()
             if media is not None:
                 media.set_xueyuan_root(self.offline.root)
@@ -195,6 +214,8 @@ class XueYuanBridge:
                     except XueYuanError as exc:
                         if exc.status in AUTH_ERROR_STATUSES:
                             self._handle_error(exc)
+                    # 定时检查离线专用代码版本，不是最新就从站点拉新版
+                    self._maybe_update_bundle()
             except Exception as exc:  # noqa: BLE001 - a failed tick is retried later
                 self.logger.debug("auto sync tick failed: %s", exc)
             if self._stop.wait(60.0):
@@ -239,6 +260,9 @@ class XueYuanBridge:
             window.events.closed += lambda: self._forget_hub(window)
         except Exception:  # noqa: BLE001 - a missing event is not fatal
             pass
+        threading.Thread(
+            target=self._inject_loop, args=(window,), daemon=True, name="xueyuan-inject"
+        ).start()
         return {"success": True}
 
     def site_enter_url(self) -> dict[str, Any]:
@@ -263,6 +287,199 @@ class XueYuanBridge:
                     pass
         host = urlparse(self.store.site_url).netloc or self.store.site_url
         return {"success": True, "url": enter_url, "host": host}
+
+    # ---- offline dedicated bundle + injected offline UI --------------------
+
+    BUNDLE_CHECK_SECONDS = 300
+
+    def ensure_bundle(self, *, force: bool = False) -> dict[str, Any]:
+        """检查服务器专用代码版本；本地缺失或版本不同就下载更新。"""
+        if not self.store.logged_in or not self.store.site_url:
+            return {"success": False, "error": "请先登录", "need_login": True}
+        with self._bundle_lock:
+            try:
+                manifest = self.client.bundle_manifest(self.store.token)
+            except XueYuanError as exc:
+                result = self._handle_error(exc)
+                return result
+            remote_hash = str(manifest.get("hash") or "")
+            if not remote_hash:
+                return {"success": False, "error": "站点没有返回专用代码版本"}
+            if not force and self.bundle.installed() and self.bundle.hash_value() == remote_hash:
+                self._bundle_checked_at = time.monotonic()
+                return {
+                    "success": True, "updated": False,
+                    "version": self.bundle.version(), "hash": remote_hash,
+                }
+            try:
+                payload = self.client.bundle(self.store.token)
+            except XueYuanError as exc:
+                return self._handle_error(exc)
+            if str(payload.get("hash") or "") != remote_hash:
+                return {"success": False, "error": "下载的专用代码版本和清单对不上"}
+            try:
+                ok = self.bundle.install(payload)
+            except Exception as exc:  # noqa: BLE001 - disk / bad payload
+                return {"success": False, "error": f"保存专用代码失败：{exc}"}
+            if not ok:
+                return {"success": False, "error": "站点下发的专用代码不完整"}
+            self._bundle_checked_at = time.monotonic()
+            self._notify_hub()
+            return {
+                "success": True, "updated": True,
+                "version": self.bundle.version(), "hash": remote_hash,
+            }
+
+    def _maybe_update_bundle(self, *, force: bool = False) -> dict[str, Any] | None:
+        if not force and time.monotonic() - self._bundle_checked_at < self.BUNDLE_CHECK_SECONDS:
+            return None
+        self._bundle_checked_at = time.monotonic()
+        try:
+            return self.ensure_bundle(force=force)
+        except Exception as exc:  # noqa: BLE001 - background check must not die
+            self.logger.debug("bundle check failed: %s", exc)
+            return None
+
+    def bundle_status(self) -> dict[str, Any]:
+        return {
+            "success": True,
+            "installed": self.bundle.installed(),
+            "version": self.bundle.version(),
+            "hash": self.bundle.hash_value(),
+        }
+
+    def offline_bundle_url(self) -> dict[str, Any]:
+        if not self.bundle.installed():
+            return {"success": False, "error": "本地还没有离线专用代码，请先联网登录一次"}
+        media = self._media()
+        if media is None:
+            return {"success": False, "error": "本地界面服务还没有启动"}
+        version = self.bundle.version() or "0"
+        url = f"{media.base_url}/xy/bundle/index.html?v={quote(version, safe='')}"
+        return {"success": True, "url": url, "mode": "offline", "version": version}
+
+    def portal_target(self) -> dict[str, Any]:
+        """打开 Micro Xueyuan 后要去哪里：在线进站点，离线用本地专用代码。"""
+        if not self.store.site_url:
+            return {"success": False, "error": "请先设置站点地址", "need_setup": True}
+        if not self.store.logged_in:
+            return {"success": False, "error": "请先登录", "need_login": True}
+        self._maybe_update_bundle(force=not self.bundle.installed())
+        site = self.site_enter_url()
+        if site.get("success"):
+            return {
+                "success": True, "url": site["url"], "mode": "site",
+                "host": site.get("host", ""),
+            }
+        offline = self.offline_bundle_url()
+        if offline.get("success"):
+            offline["site_error"] = site.get("error") or ""
+            return offline
+        return site
+
+    def _load_window(self, window: Any, url: str) -> bool:
+        if window is None or not url:
+            return False
+        try:
+            if hasattr(window, "load_url"):
+                window.load_url(url)
+                return True
+        except Exception:  # noqa: BLE001 - fall back to JS navigation
+            pass
+        self._evaluate(window, "window.location.href = " + json.dumps(url) + ";")
+        return True
+
+    def open_site_page(self) -> dict[str, Any]:
+        with self._lock:
+            window = self._hub_window
+        if window is None:
+            self.open_window()
+            with self._lock:
+                window = self._hub_window
+        site = self.site_enter_url()
+        if not site.get("success"):
+            return site
+        self._load_window(window, str(site.get("url") or ""))
+        return {"success": True, "url": site.get("url")}
+
+    def open_offline_page(self) -> dict[str, Any]:
+        with self._lock:
+            window = self._hub_window
+        if window is None:
+            self.open_window()
+            with self._lock:
+                window = self._hub_window
+        offline = self.offline_bundle_url()
+        if not offline.get("success"):
+            return offline
+        self._load_window(window, str(offline.get("url") or ""))
+        return offline
+
+    def _inject_loop(self, window: Any) -> None:
+        """站点页面加载完成后注入专用代码；页面跳转后自动重新注入。"""
+        while not self._stop.is_set():
+            with self._lock:
+                if self._hub_window is not window:
+                    return
+            if not self.store.logged_in or not self.store.site_url:
+                if self._stop.wait(1.5):
+                    return
+                continue
+            try:
+                raw = window.evaluate_js(
+                    "JSON.stringify((function(){try{return {href:String(location.href||''),"
+                    "injected:!!window.__skycOfflineInjected,"
+                    "rail:!!document.querySelector('.rail-nav')};}"
+                    "catch(e){return {href:'',injected:false,rail:false};}})())"
+                )
+                if isinstance(raw, str) and raw:
+                    state = json.loads(raw)
+                elif isinstance(raw, dict):
+                    state = raw
+                else:
+                    state = {}
+            except Exception:  # noqa: BLE001 - window may be mid-navigation
+                state = {}
+            href = str(state.get("href") or "")
+            if href:
+                try:
+                    host = urlparse(href).netloc
+                    site_host = urlparse(self.store.site_url).netloc
+                except Exception:  # noqa: BLE001
+                    host = site_host = ""
+                if host and site_host and host == site_host and state.get("rail") and not state.get("injected"):
+                    if not self.bundle.installed():
+                        self._maybe_update_bundle()
+                    if self.bundle.installed():
+                        self._inject_bundle(window)
+            if self._stop.wait(1.2):
+                return
+
+    def _inject_bundle(self, window: Any) -> bool:
+        files = self.bundle.files()
+        offline_js = files.get("offline.js") or ""
+        inject_js = files.get("inject.js") or ""
+        if not offline_js or not inject_js:
+            return False
+        css_json = json.dumps(files.get("offline.css") or "", ensure_ascii=False)
+        script = (
+            "(function(){"
+            "if (window.__skycOfflineInjected) return;"
+            "var style = document.getElementById('skyc-offline-style');"
+            "if (!style) { style = document.createElement('style'); style.id = 'skyc-offline-style';"
+            " document.head.appendChild(style); }"
+            "style.textContent = " + css_json + ";"
+            "window.__skycOfflineVendorBase = '/vendor/';"
+            "try { (function(){" + offline_js + "\n})(); } catch (e) { console.error('skyc offline app', e); return; }"
+            "try { (function(){" + inject_js + "\n})(); } catch (e) { console.error('skyc offline inject', e); }"
+            "})();"
+        )
+        try:
+            window.evaluate_js(script)
+            return True
+        except Exception as exc:  # noqa: BLE001 - page may be navigating
+            self.logger.debug("offline bundle injection failed: %s", exc)
+            return False
 
     def open_plugin_window(self, plugin_id: str, page: str = "") -> dict[str, Any]:
         plugin_id = str(plugin_id or "")
@@ -394,6 +611,11 @@ class XueYuanBridge:
             self._refresh_overview_inner()
         except XueYuanError as exc:
             self.logger.info("overview refresh after login failed: %s", exc.message)
+        # 登录完成后立刻请求最新专用代码；拿不到就继续用本地旧版，后台会再试
+        try:
+            self.ensure_bundle()
+        except Exception as exc:  # noqa: BLE001 - never fail login on bundle download
+            self.logger.info("bundle update after login failed: %s", exc)
         payload = self._state_payload()
         payload["open_site"] = bool(open_site)
         if open_site and self._hub_window is None:

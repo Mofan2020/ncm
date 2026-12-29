@@ -10,6 +10,7 @@ import pytest
 
 from src.core.xueyuan import (
     OFFICIAL_SITE,
+    XueYuanBundle,
     XueYuanClient,
     XueYuanError,
     XueYuanOffline,
@@ -536,3 +537,97 @@ def test_client_presence_hits_presence_endpoint(monkeypatch, store):
     assert seen["method"] == "GET"
     assert seen["url"] == "https://xueyuan.test/api/skycmedia/v1/presence"
     assert seen["headers"]["Authorization"] == "Bearer xysk_t"
+
+
+def _bundle_payload(files=None):
+    base = {name: ("/* " + name + " */\n") for name in XueYuanBundle.REQUIRED_FILES}
+    if files:
+        base.update(files)
+    return {
+        "version": "v-test",
+        "hash": XueYuanBundle.compute_hash(base),
+        "files": base,
+    }
+
+
+def test_bundle_install_verifies_hash_and_writes_files(store):
+    bundle = XueYuanBundle(XueYuanOffline(store))
+    payload = _bundle_payload({"offline.js": "window.SkycOffline = {};\n"})
+    assert bundle.install(payload) is True
+    assert bundle.installed() is True
+    assert bundle.version() == "v-test"
+    assert bundle.hash_value() == payload["hash"]
+    assert (bundle.root / "offline.js").read_text(encoding="utf-8") == "window.SkycOffline = {};\n"
+    bad = _bundle_payload({"offline.js": "tampered"})
+    bad["hash"] = "0" * 64
+    with pytest.raises(ValueError):
+        bundle.install(bad)
+    assert (bundle.root / "offline.js").read_text(encoding="utf-8") == "window.SkycOffline = {};\n"
+
+
+def test_bridge_ensure_bundle_downloads_only_when_version_differs(isolated_home, monkeypatch):
+    bridge, gui = _bridge(isolated_home, monkeypatch)
+    bridge.set_site("https://xueyuan.test", False)
+    bridge.store.update(token="xysk_t", user={"id": 1}, token_expires_at="2099-01-01T00:00:00+08:00")
+    payload = _bundle_payload()
+    manifest = {"version": "v-test", "hash": payload["hash"], "files": []}
+    calls = {"manifest": 0, "bundle": 0}
+
+    def fake_manifest(token):
+        calls["manifest"] += 1
+        return manifest
+
+    def fake_bundle(token):
+        calls["bundle"] += 1
+        return payload
+
+    monkeypatch.setattr(bridge.client, "bundle_manifest", fake_manifest)
+    monkeypatch.setattr(bridge.client, "bundle", fake_bundle)
+    first = bridge.ensure_bundle()
+    assert first["success"] is True and first["updated"] is True
+    assert bridge.bundle.installed() is True
+    assert calls == {"manifest": 1, "bundle": 1}
+    second = bridge.ensure_bundle()
+    assert second["success"] is True and second["updated"] is False
+    assert calls["bundle"] == 1
+
+
+def test_portal_target_falls_back_to_local_bundle_offline(isolated_home, monkeypatch):
+    bridge, gui = _bridge(isolated_home, monkeypatch)
+    bridge.set_site("https://xueyuan.test", False)
+    bridge.store.update(token="xysk_t", user={"id": 1}, token_expires_at="2099-01-01T00:00:00+08:00")
+    assert bridge.bundle.install(_bundle_payload()) is True
+
+    def offline(*args, **kwargs):
+        raise XueYuanError("连不上站点", 0)
+
+    monkeypatch.setattr(bridge.client, "bundle_manifest", offline)
+    monkeypatch.setattr(bridge.client, "session_ticket", offline)
+    out = bridge.portal_target()
+    assert out["success"] is True and out["mode"] == "offline"
+    assert "/xy/bundle/index.html?v=v-test" in out["url"]
+
+    monkeypatch.setattr(
+        bridge.client, "session_ticket",
+        lambda token: {"enter_url": "https://xueyuan.test/skycmedia/enter?ticket=t"},
+    )
+    online = bridge.portal_target()
+    assert online["success"] is True and online["mode"] == "site"
+    assert online["url"].endswith("ticket=t")
+
+
+def test_inject_bundle_embeds_offline_js_and_css(isolated_home, monkeypatch):
+    bridge, gui = _bridge(isolated_home, monkeypatch)
+    assert bridge.bundle.install(_bundle_payload({
+        "offline.css": ".skyc-offline-root { color: red; }",
+        "offline.js": "window.SkycOffline = { mount: function () {} };",
+        "inject.js": "window.__skycOfflineInjected = true;",
+    })) is True
+    window = FakeWindow()
+    assert bridge._inject_bundle(window) is True
+    script = window.evaluated[-1]
+    assert "skyc-offline-style" in script
+    assert ".skyc-offline-root { color: red; }" in script
+    assert "window.SkycOffline = { mount: function () {} };" in script
+    assert "window.__skycOfflineInjected = true;" in script
+    assert "window.__skycOfflineVendorBase = '/vendor/'" in script
