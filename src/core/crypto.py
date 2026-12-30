@@ -104,6 +104,7 @@ _LEVEL_ENCODE_TYPE = {
     "jyeffect": "flac",
     "sky": "flac",
     "dolby": "flac",
+    "jymaster": "flac",
 }
 
 #: The client this app presents itself as.  These are the official desktop

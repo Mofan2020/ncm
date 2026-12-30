@@ -433,8 +433,9 @@ def _apply_mvhd(result: dict[str, Any], data: bytes) -> None:
 
 
 #: iTunes atom names -> our field names (the ``\xa9`` prefix is the © marker).
-_MP4_FIELDS = {"\xa9nam": "title", "\xa9art": "artist", "\xa9alb": "album",
-               "\xa9lyr": "lyrics", "tit2": "title", "tpe1": "artist"}
+_MP4_FIELDS = {"\xa9nam": "title", "\xa9art": "artist", "aart": "album_artist",
+               "\xa9alb": "album", "\xa9lyr": "lyrics", "\xa9day": "date",
+               "\xa9gen": "genre", "tit2": "title", "tpe1": "artist"}
 
 
 def _read_mp4_udta(handle: BinaryIO, atom: tuple[bytes, int, int],
@@ -447,12 +448,34 @@ def _read_mp4_udta(handle: BinaryIO, atom: tuple[bytes, int, int],
             if item[0] != b"ilst":
                 continue
             for tag in _iter_atoms(handle, item[1], item[1] + item[2]):
-                field = _MP4_FIELDS.get(tag[0].decode("latin-1", "replace").lower())
+                tag_name = tag[0].decode("latin-1", "replace").lower()
+                if tag_name == "covr" and "cover" in want and not result.get("cover"):
+                    data_type, payload = _mp4_data_payload(
+                        _atom_payload(handle, tag, MAX_COVER_BYTES + 32))
+                    if payload and len(payload) <= MAX_COVER_BYTES:
+                        result["cover"] = payload
+                        result["cover_mime"] = "image/png" if data_type == 14 else "image/jpeg"
+                    continue
+                field = _MP4_FIELDS.get(tag_name)
                 if not field or (field == "lyrics" and "lyrics" not in want):
                     continue
                 text = _mp4_text(_atom_payload(handle, tag, 2 * 1024 * 1024))
                 if text:
                     result.setdefault(field, text)
+
+
+def _mp4_data_payload(payload: bytes) -> tuple[int, bytes]:
+    """Return ``(data_type, bytes)`` for the first ``data`` atom in an item."""
+    offset = 0
+    while offset + 8 <= len(payload):
+        size = int.from_bytes(payload[offset:offset + 4], "big")
+        kind = payload[offset + 4:offset + 8]
+        if size < 8 or offset + size > len(payload):
+            break
+        if kind == b"data" and size > 16:
+            return int.from_bytes(payload[offset + 8:offset + 12], "big"), payload[offset + 16:offset + size]
+        offset += size
+    return 0, b""
 
 
 def _mp4_text(payload: bytes) -> str:

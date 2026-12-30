@@ -216,6 +216,11 @@ RATE_LIMIT_HINTS: tuple[str, ...] = (
 #: Audio levels from lowest to highest.
 QUALITY_ORDER: tuple[str, ...] = ("standard", "higher", "exhigh", "lossless", "hires")
 
+#: Preferred order for the one-click "highest available quality" path.
+#: ``jymaster`` is NetEase's super-clear master tier; requesting it makes the
+#: server fall back to the highest tier the track/account has licensed.
+BEST_QUALITY_ORDER: tuple[str, ...] = ("jymaster", "hires", "lossless", "exhigh", "higher", "standard")
+
 #: Human-readable description of the codes the play-url endpoint returns.
 PLAY_URL_CODES = {
     200: "ok",
@@ -245,6 +250,8 @@ def cap_quality(quality: str, *, hires: bool) -> str:
 
 def quality_fallbacks(quality: str) -> list[str]:
     """Return the requested level followed by progressively lower ones."""
+    if quality == "best":
+        return list(BEST_QUALITY_ORDER)
     if quality not in QUALITY_ORDER:
         quality = "standard"
     index = QUALITY_ORDER.index(quality)
@@ -1056,7 +1063,11 @@ class NeteaseAPI:
             if entry.get("url") and code == 200:
                 info = {
                     "url": entry["url"],
-                    "level": level,
+                    # The API may answer a lower tier with code 200 when the
+                    # requested level is not licensed; report what was really
+                    # delivered, not what was asked for.
+                    "level": str(entry.get("level") or level).lower(),
+                    "requested_level": level,
                     "br": entry.get("br") or 0,
                     "size": entry.get("size") or 0,
                     "type": (entry.get("type") or encode_type_for_level(level)).lower(),

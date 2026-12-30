@@ -746,7 +746,8 @@
     "status_resolving": "Resolving",
     "status_skipped": "Skipped",
     "status_waiting": "Waiting",
-    "title": "Downloads"
+    "title": "Downloads",
+    "level_best": "Highest available"
   },
   "error": {
     "api": "API error: {message}",
@@ -1822,5 +1823,23 @@
   "xueyuan": {
     "open_failed": "Could not open the Micro Xueyuan window",
     "title": "Micro Xueyuan"
+  },
+  "apple_music": {
+    "action": "Download best quality and import to Apple Music",
+    "done": "Added to Apple Music: {name}",
+    "error_convert": "Converting to Apple Lossless failed",
+    "error_download_failed": "Download failed",
+    "error_failed": "Import failed",
+    "error_import_failed": "Apple Music import failed",
+    "error_missing_file": "The downloaded file does not exist",
+    "error_no_song": "Nothing to download",
+    "error_permission": "SkyCMedia is not allowed to control Apple Music. Allow it in System Settings.",
+    "error_timeout": "Apple Music import timed out",
+    "error_unsupported": "Apple Music library import is only available on macOS",
+    "failed": "Download and Apple Music import failed",
+    "failed_with": "{name} could not be imported: {message}",
+    "importing": "Adding to Apple Music: {name}",
+    "metadata_warning": "{name} was imported, but cover art or some tags could not be written",
+    "queued": "Downloading at best available quality: {name}"
   }
 }

@@ -746,7 +746,8 @@
     "status_resolving": "解析地址",
     "status_skipped": "已跳过",
     "status_waiting": "等待中",
-    "title": "下载管理"
+    "title": "下载管理",
+    "level_best": "最高可用"
   },
   "error": {
     "api": "接口错误：{message}",
@@ -1822,5 +1823,23 @@
   "xueyuan": {
     "open_failed": "打开 Micro Xueyuan 窗口失败",
     "title": "Micro Xueyuan"
+  },
+  "apple_music": {
+    "action": "下载最高音质并导入 Apple Music",
+    "done": "已导入 Apple Music：{name}",
+    "error_convert": "转换为 Apple Lossless 失败",
+    "error_download_failed": "下载失败",
+    "error_failed": "导入过程出错",
+    "error_import_failed": "Apple Music 导入失败",
+    "error_missing_file": "下载文件不存在",
+    "error_no_song": "没有可下载的歌曲",
+    "error_permission": "没有控制 Apple Music 的权限，请在系统设置里允许 SkycMedia 控制音乐",
+    "error_timeout": "Apple Music 导入超时",
+    "error_unsupported": "Apple Music 资料库只支持 macOS",
+    "failed": "下载并导入 Apple Music 失败",
+    "failed_with": "{name} 导入失败：{message}",
+    "importing": "正在导入 Apple Music：{name}",
+    "metadata_warning": "{name} 已导入，但封面或音质标签没有完整写入",
+    "queued": "正在下载最高音质：{name}"
   }
 }

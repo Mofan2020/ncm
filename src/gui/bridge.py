@@ -32,8 +32,8 @@ import webview
 
 from src.auth import LoginStatus, get_login_manager
 from src.config import PLAY_MODES, default_download_dir, get_settings
+from src.core import apple_music, get_api, search_filters
 from src.core import backup as backup_core
-from src.core import get_api, search_filters
 from src.core.api import LOGIN_REQUIRED_CODES, cap_quality
 from src.core.downloader import MAX_CONCURRENT, DownloadStats, DownloadTask, SongDownloader
 from src.core.library import get_library, track_key
@@ -4508,6 +4508,120 @@ class GuiBridge:
                      if str(item.get("id")) == song_id), "Unknown")}]}
                 for song_id in ids]
         return self._launch_download(songs, options or {})
+
+    # ---------------------------------------------------------- Apple Music
+    def apple_music_available(self) -> bool:
+        """Whether the Apple Music button can work on this machine."""
+        return bool(apple_music.available())
+
+    def download_song_to_apple_music(self, song: dict[str, Any] | str) -> dict[str, Any]:
+        """One-click: download one song at the highest available quality and
+        add the finished file to the macOS Music library.
+
+        The download and the AppleScript import run on a worker thread; the
+        frontend receives progress and the final result through the
+        ``onAppleMusicImportStatus`` / ``onAppleMusicImportResult`` callbacks.
+        """
+        if not apple_music.available():
+            return {"success": False, "error_key": "apple_music.error_unsupported"}
+        incoming = self._clean_track(song) if isinstance(song, dict) else {"id": str(song or "")}
+        song_id = str(incoming.get("id") or "").strip()
+        if not song_id:
+            return {"success": False, "error_key": "apple_music.error_no_song"}
+
+        with self._lock:
+            if self._download_thread and self._download_thread.is_alive():
+                return {"success": False, "error_key": "download.start_failed",
+                        "message": "a download is already running"}
+
+        detail: dict[str, Any] = dict(incoming)
+        try:
+            wanted = song_id if song_id.isdigit() else song_id
+            songs = self.api.get_songs_detail([wanted]) or []
+            if songs and isinstance(songs[0], dict):
+                detail = {**detail, **songs[0]}
+        except Exception as exc:  # noqa: BLE001 - fall back to the frontend payload
+            self.logger.debug("apple music detail lookup failed: %s", exc)
+        detail.setdefault("id", song_id)
+        if not detail.get("name"):
+            detail["name"] = incoming.get("name") or "Unknown"
+
+        download_dir = self._download_dir()
+        download_lyrics = bool(self.settings.download.download_lyrics)
+        lyrics_translation = bool(self.settings.download.lyrics_translation)
+        overwrite = bool(self.settings.download.overwrite)
+        downloader = SongDownloader(
+            download_dir=download_dir,
+            quality="best",
+            overwrite=overwrite,
+            max_concurrent=1,
+            download_lyrics=download_lyrics,
+            lyrics_translation=lyrics_translation,
+            embed_metadata=True,
+        )
+        downloader.set_progress_callback(self._on_download_progress)
+        self.downloader = downloader
+        self.refresh_allowed_roots()
+        task = downloader.build_task(0, detail, quality="best")
+        song_name = task.song_name
+
+        def worker() -> None:
+            result: dict[str, Any] = {
+                "success": False, "song_id": song_id, "name": song_name,
+                "stage": "failed",
+            }
+            try:
+                self._call_js("onAppleMusicImportStatus", {
+                    "stage": "downloading", "song_id": song_id, "name": song_name,
+                })
+                ok = downloader.download_single(task, self.api)
+                if not ok or not task.filepath:
+                    result.update({
+                        "error_key": "apple_music.error_download_failed",
+                        "error": task.error or task.error_code or "download failed",
+                        "metadata_status": task.metadata_status,
+                    })
+                else:
+                    self._call_js("onAppleMusicImportStatus", {
+                        "stage": "importing", "song_id": song_id, "name": song_name,
+                        "filepath": task.filepath,
+                    })
+                    metadata = dict(task.metadata or {})
+                    if task.lyrics_text:
+                        metadata["lyrics"] = task.lyrics_text
+                    imported = apple_music.AppleMusicImporter().import_file(
+                        task.filepath, metadata,
+                    )
+                    result.update({
+                        "song_id": song_id, "name": song_name,
+                        "filepath": task.filepath,
+                        "level": task.level or "",
+                        "quality": task.requested_quality,
+                        "metadata_status": task.metadata_status,
+                        "metadata_error": task.metadata_error,
+                        "converted": bool(imported.get("converted")),
+                        "added": imported.get("added", 0),
+                    })
+                    if imported.get("success"):
+                        result.update({"success": True, "stage": "done"})
+                    else:
+                        result.update({
+                            "success": False,
+                            "stage": "failed",
+                            "error_key": imported.get("error_key") or "apple_music.error_import_failed",
+                            "error": imported.get("error") or "Music rejected the file",
+                        })
+            except Exception as exc:  # noqa: BLE001 - report to the UI
+                self.logger.exception("apple music import worker failed")
+                result.update({
+                    "success": False, "stage": "failed",
+                    "error_key": "apple_music.error_failed", "error": str(exc),
+                })
+            self._call_js("onAppleMusicImportResult", result)
+
+        self._download_thread = threading.Thread(target=worker, name="ncm-apple-music", daemon=True)
+        self._download_thread.start()
+        return {"success": True, "queued": True, "song_id": song_id, "name": song_name}
 
     # --------------------------------------------------------------- utilities
     def get_api_stats(self) -> dict[str, Any]:

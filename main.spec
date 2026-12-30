@@ -225,6 +225,7 @@ else:
             "CFBundleVersion": VERSION,
             "NSHumanReadableCopyright": COPYRIGHT,
             "NSHighResolutionCapable": True,
+            "NSAppleEventsUsageDescription": "SkyCMedia 需要控制音乐 App，把下载好的歌曲加入你的资料库。",
             "NSRequiresAquaSystemAppearance": False,
             "LSBackgroundOnly": False,
             "LSMinimumSystemVersion": "11.0",

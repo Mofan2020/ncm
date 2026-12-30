@@ -34,6 +34,7 @@ const state = {
     registerTimer: null,
     neteaseWebTimer: null,
     confirmResolve: null,
+    appleMusicAvailable: false,
 };
 
 /** Player state. The audio element itself is `audio` below. */
@@ -135,9 +136,10 @@ async function boot() {
         // The disclaimer comes first: it is the first thing a new user sees.
         await showDisclaimerIfNeeded();
         state.appInfo = await state.api.get_app_info();
-    if (state.appInfo && state.appInfo.media_base_url) {
-        state.mediaBaseUrl = state.appInfo.media_base_url;
-    }
+        if (state.appInfo && state.appInfo.media_base_url) {
+            state.mediaBaseUrl = state.appInfo.media_base_url;
+        }
+        await loadAppleMusicCapability();
         // Fire and forget: a slow or offline GitHub must not delay the boot.
         // 放在 loadSettings 之后：开关本身存在设置里，读早了永远是关。
         await loadSettings();
@@ -3074,7 +3076,24 @@ function renderTracks(tracks) {
         pill.dataset.status = 'waiting';
         pill.textContent = t('download.status_waiting');
 
-        row.append(checkbox, index, title, pill);
+        const actions = document.createElement('div');
+        actions.className = 'song-actions';
+        if (state.appleMusicAvailable) {
+            const apple = document.createElement('button');
+            apple.type = 'button';
+            apple.className = 'btn btn-icon apple-music-only';
+            setIcon(apple, 'music');
+            apple.title = t('apple_music.action');
+            apple.setAttribute('aria-label', t('apple_music.action'));
+            apple.addEventListener('click', (event) => {
+                event.stopPropagation();
+                downloadSongToAppleMusic(track);
+            });
+            actions.appendChild(apple);
+        }
+        actions.appendChild(pill);
+
+        row.append(checkbox, index, title, actions);
         fragment.appendChild(row);
     });
     list.appendChild(fragment);
@@ -6135,6 +6154,20 @@ function buildTrackRow(track, index, playingKey) {
     actions.appendChild(fav);
 
     if (track.source !== 'local') {
+        if (state.appleMusicAvailable) {
+            const apple = document.createElement('button');
+            apple.type = 'button';
+            apple.dataset.role = 'apple-music';
+            apple.className = 'btn btn-icon apple-music-only';
+            setIcon(apple, 'music');
+            apple.title = t('apple_music.action');
+            apple.setAttribute('aria-label', t('apple_music.action'));
+            apple.addEventListener('click', (event) => {
+                event.stopPropagation();
+                downloadSongToAppleMusic(track);
+            });
+            actions.appendChild(apple);
+        }
         const download = document.createElement('button');
         download.type = 'button';
         download.dataset.role = 'download';
@@ -7381,6 +7414,54 @@ async function downloadTrack(track) {
         updateStatus('downloading', { current: 0, total: result.total || 1 });
     } else {
         showError(result, 'download.start_failed');
+    }
+}
+
+/** Load whether this machine can add a track to the Apple Music library. */
+async function loadAppleMusicCapability() {
+    state.appleMusicAvailable = false;
+    if (bridgeHas('apple_music_available')) {
+        try {
+            state.appleMusicAvailable = !!(await state.api.apple_music_available());
+        } catch (err) {
+            state.appleMusicAvailable = false;
+        }
+    }
+    document.body.classList.toggle('apple-music-available', state.appleMusicAvailable);
+}
+
+/** One click: highest-quality download + Apple Music library import. */
+async function downloadSongToAppleMusic(track) {
+    if (!track || !track.id) return;
+    if (track.source === 'local') {
+        showToast('info', t('player.download_local_only'));
+        return;
+    }
+    if (!bridgeHas('download_song_to_apple_music')) {
+        showToast('error', t('apple_music.failed'), 5000);
+        return;
+    }
+    const song = {
+        id: String(track.id),
+        source: 'online',
+        name: track.name || '',
+        artists: track.artists || '',
+        album: track.album || '',
+        cover_url: track.cover_url || '',
+        duration: track.duration || 0,
+    };
+    try {
+        const result = await state.api.download_song_to_apple_music(song);
+        if (result && result.success) {
+            showToast('info', t('apple_music.queued', { name: track.name || '' }), 5000);
+        } else {
+            showToast('error', bridgeFailure(result, 'apple_music.failed'), 6000);
+        }
+    } catch (err) {
+        showToast('error', t('apple_music.failed_with', {
+            name: track.name || '',
+            message: (err && err.message) || String(err),
+        }), 6000);
     }
 }
 
@@ -8670,6 +8751,12 @@ function bindStaticEvents() {
     document.getElementById('pb-download').addEventListener('click', () => {
         if (player.current) downloadTrack(player.current);
     });
+    const pbApple = document.getElementById('pb-apple-music');
+    if (pbApple) {
+        pbApple.addEventListener('click', () => {
+            if (player.current) downloadSongToAppleMusic(player.current);
+        });
+    }
     document.getElementById('pb-queue').addEventListener('click', toggleQueueDrawer);
     document.getElementById('pb-desktop-lyrics').addEventListener('click', toggleDesktopLyrics);
     document.getElementById('pb-sleep-timer').addEventListener('click', showSleepTimerPopover);
@@ -8978,6 +9065,29 @@ function onDownloadFailed(payload) {
     state.downloading = false;
     updateDownloadControls();
     showToast('error', (payload && payload.message) || t('common.error'));
+}
+
+function onAppleMusicImportStatus(payload) {
+    if (!payload) return;
+    if (payload.stage === 'importing') {
+        showToast('info', t('apple_music.importing', { name: payload.name || '' }), 4500);
+    }
+}
+
+function onAppleMusicImportResult(payload) {
+    if (!payload) return;
+    if (payload.success) {
+        showToast('success', t('apple_music.done', { name: payload.name || '' }), 6000);
+        const metadata = String(payload.metadata_status || '');
+        if (metadata && metadata !== 'saved' && metadata !== 'disabled') {
+            showToast('warning', t('apple_music.metadata_warning', { name: payload.name || '' }), 6000);
+        }
+    } else {
+        const message = bridgeFailure(payload, 'apple_music.failed');
+        showToast('error', payload.name
+            ? t('apple_music.failed_with', { name: payload.name, message })
+            : message, 7000);
+    }
 }
 
 function onLoginStatusChange(payload) {

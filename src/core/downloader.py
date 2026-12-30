@@ -30,12 +30,14 @@ import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
 import requests
 from requests.adapters import HTTPAdapter
 
+from src.core import tagwriter
 from src.core.lyrics import build_lyrics, lyrics_path_for, write_lyrics
 
 __all__ = ["DownloadTask", "DownloadStats", "SongDownloader", "MAX_CONCURRENT"]
@@ -74,6 +76,10 @@ class DownloadTask:
     lyrics_path: str | None = None
     lyrics_status: str = "disabled"   # disabled|saved|exists|none|failed
     lyrics_error: str | None = None
+    lyrics_text: str = ""
+    metadata: dict[str, Any] = field(default_factory=dict)
+    metadata_status: str = "disabled"   # disabled|saved|partial|unsupported|failed
+    metadata_error: str | None = None
     retries: int = 0
     start_time: float = 0.0
     finish_time: float = 0.0
@@ -100,6 +106,8 @@ class DownloadTask:
             "lyrics_path": self.lyrics_path,
             "lyrics_status": self.lyrics_status,
             "lyrics_error": self.lyrics_error,
+            "metadata_status": self.metadata_status,
+            "metadata_error": self.metadata_error,
             "retries": self.retries,
         }
 
@@ -151,6 +159,7 @@ class SongDownloader:
         max_concurrent: int = DEFAULT_CONCURRENT,
         download_lyrics: bool = True,
         lyrics_translation: bool = True,
+        embed_metadata: bool = True,
         timeout: int = 60,
         max_retries: int = 3,
     ) -> None:
@@ -160,6 +169,7 @@ class SongDownloader:
         self.max_concurrent = max(1, min(int(max_concurrent), MAX_CONCURRENT))
         self.download_lyrics = bool(download_lyrics)
         self.lyrics_translation = bool(lyrics_translation)
+        self.embed_metadata = bool(embed_metadata)
         self.timeout = timeout
         self.max_retries = max(1, int(max_retries))
 
@@ -379,38 +389,157 @@ class SongDownloader:
             pass
 
     # ------------------------------------------------------------------ lyrics
-    def _save_lyrics(self, task: DownloadTask, destination: Path, api_client: Any = None) -> None:
+    def _save_lyrics(self, task: DownloadTask, destination: Path, api_client: Any = None) -> str:
         """Write the ``.lrc`` sidecar for ``destination``; never raises.
 
         Runs for downloaded *and* already-existing audio files, so enabling
         lyrics later backfills a library that was downloaded without them.
+        Returns the lyric text (when available) so it can also be embedded in
+        the audio file's metadata.
         """
         if not self.download_lyrics:
             task.lyrics_status = "disabled"
-            return
+            return ""
         if api_client is None:
             task.lyrics_status = "failed"
             task.lyrics_error = "no api client"
-            return
+            return ""
 
         path = lyrics_path_for(destination)
         try:
             if not self.overwrite and path.exists() and path.stat().st_size > 0:
                 task.lyrics_status = "exists"
                 task.lyrics_path = str(path)
-                return
+                try:
+                    return path.read_text(encoding="utf-8")
+                except OSError:
+                    return ""
             text = build_lyrics(api_client, task.song_id, translation=self.lyrics_translation)
             if not text:
                 task.lyrics_status = "none"
                 self.logger.debug("no lyrics available for %s", task.song_id)
-                return
+                return ""
             write_lyrics(path, text)
             task.lyrics_path = str(path)
             task.lyrics_status = "saved"
+            return text
         except Exception as exc:  # a missing lyric must never fail the song
             task.lyrics_status = "failed"
             task.lyrics_error = str(exc)
             self.logger.debug("lyrics failed for %s: %s", task.song_id, exc)
+            return ""
+
+    # --------------------------------------------------------------- metadata
+    @staticmethod
+    def _year_of(value: Any) -> str:
+        if value in (None, ""):
+            return ""
+        try:
+            stamp = float(value)
+        except (TypeError, ValueError):
+            return str(value)[:10]
+        if stamp <= 0:
+            return ""
+        if stamp > 10_000_000_000:      # milliseconds
+            stamp /= 1000.0
+        try:
+            return datetime.fromtimestamp(stamp, tz=timezone.utc).strftime("%Y-%m-%d")
+        except (OverflowError, OSError, ValueError):
+            return ""
+
+    @staticmethod
+    def extract_metadata(song: dict[str, Any] | None) -> dict[str, Any]:
+        """Pull the tag fields out of a raw NetEase song (or track) dict."""
+        if not isinstance(song, dict):
+            return {}
+        artists = song.get("ar") or song.get("artists") or []
+        names: list[str] = []
+        if isinstance(artists, str):
+            if artists.strip():
+                names.append(artists.strip())
+        elif isinstance(artists, list):
+            for artist in artists:
+                if isinstance(artist, dict):
+                    name = str(artist.get("name") or "").strip()
+                else:
+                    name = str(artist or "").strip()
+                if name:
+                    names.append(name)
+        artist_text = ", ".join(names) or str(song.get("artist") or "").strip()
+        album = song.get("al") or song.get("album") or {}
+        if isinstance(album, str):
+            album = {"name": album}
+        album_name = str(album.get("name") or song.get("album_name") or "").strip()
+        if not album_name and isinstance(song.get("album"), str):
+            album_name = str(song.get("album")).strip()
+        cover_url = str(
+            album.get("picUrl") or song.get("cover_url") or song.get("picUrl") or ""
+        ).strip()
+        date = SongDownloader._year_of(
+            album.get("publishTime") or song.get("publishTime") or song.get("date") or ""
+        )
+        meta: dict[str, Any] = {
+            "title": str(song.get("name") or song.get("title") or "").strip(),
+            "artist": artist_text,
+            "album_artist": str(album.get("artist") or "").strip() or artist_text,
+            "album": album_name,
+            "date": date,
+            "track": song.get("no") or song.get("track") or "",
+            "track_total": album.get("size") or song.get("track_total") or "",
+            "disc": song.get("cd") or song.get("disc") or "",
+            "genre": str(song.get("genre") or "").strip(),
+            "cover_url": cover_url,
+        }
+        return {key: value for key, value in meta.items() if value not in (None, "")}
+
+    def _apply_metadata(self, task: DownloadTask, destination: Path, lyrics_text: str) -> None:
+        """Embed tags (including cover art) into a finished audio file."""
+        if not self.embed_metadata:
+            task.metadata_status = "disabled"
+            return
+        meta = dict(task.metadata or {})
+        if lyrics_text:
+            meta["lyrics"] = lyrics_text
+        if not any(meta.get(key) for key in ("title", "artist", "album")):
+            task.metadata_status = "unsupported"
+            task.metadata_error = "no metadata"
+            return
+        cover: tuple[bytes, str] | None = None
+        cover_url = str(meta.get("cover_url") or "").strip()
+        cover_failed = False
+        if cover_url:
+            cover = self._fetch_cover(cover_url)
+            if cover is None:
+                cover_failed = True
+        try:
+            tagwriter.write_metadata(destination, meta, cover=cover)
+            task.metadata_status = "partial" if cover_failed else "saved"
+            if cover_failed:
+                task.metadata_error = "cover download failed"
+        except tagwriter.UnsupportedFormat as exc:
+            task.metadata_status = "unsupported"
+            task.metadata_error = str(exc)
+            self.logger.debug("metadata skipped for %s: %s", destination.name, exc)
+        except Exception as exc:  # a tag failure must never lose the audio file
+            task.metadata_status = "failed"
+            task.metadata_error = str(exc)
+            self.logger.warning("metadata failed for %s: %s", destination.name, exc)
+
+    def _fetch_cover(self, url: str) -> tuple[bytes, str] | None:
+        if not url:
+            return None
+        try:
+            resp = self._session.get(url, headers=self._base_headers(), timeout=15)
+            if resp.status_code != 200:
+                return None
+            data = resp.content
+            if not data or len(data) > 12 * 1024 * 1024:
+                return None
+            mime = tagwriter._sniff_image(data)
+            return data, mime
+        except Exception as exc:  # noqa: BLE001 - cover is best effort
+            self.logger.debug("cover download failed for %s: %s", url, exc)
+            return None
 
     def download_single(self, task: DownloadTask, api_client: Any = None) -> bool:
         """Resolve + download one task. Returns ``True`` when the file is on disk."""
@@ -451,7 +580,9 @@ class SongDownloader:
                         task.progress = 100.0
                         task.total_size = task.total_size or destination.stat().st_size
                         task.downloaded_size = destination.stat().st_size
-                        self._save_lyrics(task, destination, api_client)
+                        lyrics_text = self._save_lyrics(task, destination, api_client)
+                        task.lyrics_text = lyrics_text
+                        self._apply_metadata(task, destination, lyrics_text)
                         self._mark(task, "skipped")
                         self._notify_complete(task)
                         return True
@@ -463,7 +594,9 @@ class SongDownloader:
                 task.total_size = task.total_size or written
                 task.progress = 100.0
                 task.speed = 0.0
-                self._save_lyrics(task, destination, api_client)
+                lyrics_text = self._save_lyrics(task, destination, api_client)
+                task.lyrics_text = lyrics_text
+                self._apply_metadata(task, destination, lyrics_text)
                 self._mark(task, "completed")
                 self._notify_complete(task)
                 return True
@@ -485,22 +618,26 @@ class SongDownloader:
         self._notify_complete(task)
         return False
 
+    def build_task(self, index: int, song: dict[str, Any], quality: str | None = None) -> DownloadTask:
+        """Create the task for one raw song dict, including tag metadata."""
+        return DownloadTask(
+            index=index,
+            song_id=str(song.get("id", "")),
+            song_name=song.get("name") or "Unknown",
+            artists=self._artists_of(song),
+            requested_quality=quality or self.quality,
+            total_size=0,
+            metadata=self.extract_metadata(song),
+            metadata_status="pending" if self.embed_metadata else "disabled",
+        )
+
     # ------------------------------------------------------------------- batch
     def batch_download(self, songs_info: list[dict[str, Any]], api_client: Any = None) -> DownloadStats:
         """Download ``songs_info`` (raw API song dicts) concurrently."""
         self._cancelled.clear()
         self._pause_event.set()
 
-        tasks: list[DownloadTask] = []
-        for index, song in enumerate(songs_info):
-            tasks.append(DownloadTask(
-                index=index,
-                song_id=str(song.get("id", "")),
-                song_name=song.get("name") or "Unknown",
-                artists=self._artists_of(song),
-                requested_quality=self.quality,
-                total_size=0,
-            ))
+        tasks = [self.build_task(index, song) for index, song in enumerate(songs_info)]
 
         with self._lock:
             self._tasks = tasks

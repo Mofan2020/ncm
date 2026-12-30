@@ -4711,3 +4711,10 @@ overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 .eq-band-label {
     font-variant-numeric: tabular-nums;
 }
+
+/* Apple Music one-click import: only shown when the backend reports it is
+   available (macOS with a usable osascript). */
+.apple-music-only { display: none; }
+body.apple-music-available .apple-music-only { display: inline-flex; }
+.song-actions { display: flex; align-items: center; gap: 6px; }
+.song-actions .btn { padding: 4px 6px; font-size: 13px; }

@@ -50,6 +50,7 @@ CHECKS = (
     ("check-audio-fx.mjs", "the equalizer and 3D surround graph"),
     ("check-bili-live-errors.mjs", "live room error details in the UI"),
     ("check-xueyuan-hub.mjs", "the Micro Xueyuan hub download state and Markdown engine"),
+    ("check-apple-music.mjs", "the one-click Apple Music import wiring"),
 )
 
 NODE = shutil.which("node")
