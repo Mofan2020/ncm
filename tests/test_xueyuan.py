@@ -472,7 +472,12 @@ def test_home_entry_and_hub_files_are_wired():
     hub_js = (ASSETS / "xueyuan.js").read_text(encoding="utf-8")
     assert 'src="xueyuan.js"' in hub_html
     assert "Micro Xueyuan" in hub_js
-    assert 'id="xy-content"' in hub_html and 'id="xy-nav"' in hub_html
+    assert 'id="xy-content"' in hub_html and 'id="xy-status"' in hub_html
+    # 旧版离线资料库页面已经从客户端 hub 移除，只保留连接/登录/跳转
+    assert 'id="xy-nav"' not in hub_html
+    assert 'vendor/markdown-it.min.js' not in hub_html
+    assert 'function viewCourses' not in hub_js
+    assert 'navigate_portal' in hub_js
 
 
 def test_hub_js_only_calls_bridge_methods_that_exist():
@@ -631,3 +636,32 @@ def test_inject_bundle_embeds_offline_js_and_css(isolated_home, monkeypatch):
     assert "window.SkycOffline = { mount: function () {} };" in script
     assert "window.__skycOfflineInjected = true;" in script
     assert "window.__skycOfflineVendorBase = '/vendor/'" in script
+
+
+def test_ensure_bundle_auth_error_keeps_fresh_login(isolated_home, monkeypatch):
+    bridge, gui = _bridge(isolated_home, monkeypatch)
+    bridge.set_site("https://xueyuan.test", False)
+    bridge.store.update(token="xysk_t", user={"id": 1}, token_expires_at="2099-01-01T00:00:00+08:00")
+
+    def denied(token):
+        raise XueYuanError("设备凭据无效", 401)
+
+    monkeypatch.setattr(bridge.client, "bundle_manifest", denied)
+    out = bridge.ensure_bundle()
+    assert out["success"] is False and out["need_login"] is True
+    assert bridge.store.token == "xysk_t"
+
+
+def test_portal_target_does_not_show_offline_page_after_auth_error(isolated_home, monkeypatch):
+    bridge, gui = _bridge(isolated_home, monkeypatch)
+    bridge.set_site("https://xueyuan.test", False)
+    bridge.store.update(token="xysk_t", user={"id": 1}, token_expires_at="2099-01-01T00:00:00+08:00")
+    assert bridge.bundle.install(_bundle_payload()) is True
+    monkeypatch.setattr(bridge, "_media", lambda: FakeMedia())
+    monkeypatch.setattr(
+        bridge.client, "session_ticket",
+        lambda token: (_ for _ in ()).throw(XueYuanError("设备凭据无效", 401)),
+    )
+    out = bridge.portal_target()
+    assert out["success"] is False and out["need_login"] is True
+    assert out.get("mode") != "offline"

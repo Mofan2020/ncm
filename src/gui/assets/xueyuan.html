@@ -4,43 +4,38 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Micro Xueyuan</title>
-<link rel="stylesheet" href="vendor/katex/katex.min.css">
 <style>
   :root {
     color-scheme: light dark;
     --bg: #f2f4f8;
-    --bg-grad-1: rgba(120, 160, 255, .22);
-    --bg-grad-2: rgba(255, 170, 210, .18);
-    --panel: rgba(255, 255, 255, .72);
-    --panel-strong: rgba(255, 255, 255, .9);
+    --glow-1: rgba(120, 160, 255, .24);
+    --glow-2: rgba(255, 170, 210, .18);
+    --panel: rgba(255, 255, 255, .74);
+    --panel-strong: rgba(255, 255, 255, .92);
     --stroke: rgba(0, 0, 0, .08);
-    --stroke-strong: rgba(0, 0, 0, .16);
     --text: #1b1c1f;
     --muted: #666b78;
     --accent: #2f6bff;
     --accent-ink: #ffffff;
     --ok: #1c9b5e;
-    --warn: #c47a12;
     --danger: #d33d47;
     --chip: rgba(0, 0, 0, .06);
-    --shadow: 0 18px 50px rgba(30, 40, 80, .14);
-    --radius: 18px;
+    --shadow: 0 22px 60px rgba(30, 40, 80, .14);
+    --radius: 20px;
   }
   @media (prefers-color-scheme: dark) {
     :root {
       --bg: #0d0f14;
-      --bg-grad-1: rgba(50, 90, 210, .26);
-      --bg-grad-2: rgba(150, 60, 140, .18);
-      --panel: rgba(28, 30, 38, .72);
+      --glow-1: rgba(50, 90, 210, .26);
+      --glow-2: rgba(150, 60, 140, .18);
+      --panel: rgba(28, 30, 38, .74);
       --panel-strong: rgba(32, 35, 44, .92);
-      --stroke: rgba(255, 255, 255, .08);
-      --stroke-strong: rgba(255, 255, 255, .18);
+      --stroke: rgba(255, 255, 255, .09);
       --text: #eef1f7;
       --muted: #9aa2b4;
       --accent: #6b9bff;
       --accent-ink: #0b1020;
       --ok: #4ecb8a;
-      --warn: #e5a84b;
       --danger: #ff6b76;
       --chip: rgba(255, 255, 255, .08);
       --shadow: 0 22px 60px rgba(0, 0, 0, .5);
@@ -51,231 +46,104 @@
   body {
     font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Helvetica Neue", sans-serif;
     font-size: 14px;
+    line-height: 1.6;
     color: var(--text);
     background:
-      radial-gradient(900px 600px at -10% -10%, var(--bg-grad-1), transparent 60%),
-      radial-gradient(800px 600px at 110% 110%, var(--bg-grad-2), transparent 55%),
+      radial-gradient(900px 600px at -10% -10%, var(--glow-1), transparent 60%),
+      radial-gradient(800px 600px at 110% 110%, var(--glow-2), transparent 55%),
       var(--bg);
     -webkit-font-smoothing: antialiased;
-    overflow: hidden;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 24px;
   }
-  #app { display: flex; height: 100vh; }
-  .sidebar {
-    width: 212px; flex: none; display: flex; flex-direction: column; gap: 4px;
-    padding: 18px 12px 14px; border-right: 1px solid var(--stroke);
-    background: var(--panel); backdrop-filter: blur(26px) saturate(1.5);
-    -webkit-backdrop-filter: blur(26px) saturate(1.5);
+  .shell { width: min(480px, 100%); }
+  .brand { display: flex; align-items: center; gap: 12px; margin: 0 4px 16px; }
+  .logo {
+    width: 40px; height: 40px; border-radius: 12px; flex: none;
+    display: grid; place-items: center;
+    background: linear-gradient(145deg, #6b9bff, #2f6bff);
+    color: #fff; box-shadow: 0 8px 24px rgba(47, 107, 255, .3);
   }
-  .brand { padding: 4px 10px 12px; }
-  .brand h1 { margin: 0; font-size: 18px; letter-spacing: -.02em; }
-  .brand .sub { color: var(--muted); font-size: 11px; margin-top: 3px; word-break: break-all; }
-  .nav { display: flex; flex-direction: column; gap: 2px; overflow-y: auto; flex: 1; }
-  .nav button {
-    all: unset; display: flex; align-items: center; gap: 9px; padding: 8px 10px;
-    border-radius: 10px; cursor: pointer; color: var(--text); font-size: 13.5px;
+  .logo svg { width: 22px; height: 22px; }
+  .brand h1 { margin: 0; font-size: 17px; letter-spacing: -.01em; }
+  .brand .sub { color: var(--muted); font-size: 12px; margin-top: 1px; }
+  .pill {
+    margin-left: auto; flex: none; font-size: 11.5px; padding: 3px 9px; border-radius: 999px;
+    background: var(--chip); color: var(--muted); white-space: nowrap;
   }
-  .nav button:hover { background: var(--chip); }
-  .nav button.active { background: var(--accent); color: var(--accent-ink); font-weight: 600; }
-  .nav button .badge { margin-left: auto; font-size: 11px; padding: 1px 7px; border-radius: 999px; background: var(--chip); }
-  .nav button.active .badge { background: rgba(255,255,255,.25); color: var(--accent-ink); }
-  .nav .group-title { margin: 12px 10px 4px; font-size: 11px; color: var(--muted); letter-spacing: .04em; text-transform: uppercase; }
-  .sidebar-foot { display: flex; flex-direction: column; gap: 4px; padding-top: 8px; border-top: 1px solid var(--stroke); }
-  .sidebar-foot button {
-    all: unset; padding: 8px 10px; border-radius: 10px; cursor: pointer; font-size: 13px; color: var(--muted);
-  }
-  .sidebar-foot button:hover { background: var(--chip); color: var(--text); }
-  .main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
-  .topbar {
-    display: flex; align-items: center; gap: 12px; padding: 16px 24px 10px;
-  }
-  .topbar h2 { margin: 0; font-size: 20px; letter-spacing: -.02em; }
-  .topbar .spacer { flex: 1; }
-  .content { flex: 1; overflow-y: auto; padding: 6px 24px 32px; }
-  /* 登录后窗口会直接跳到星空学园页面，连接页只剩一个居中的过渡卡片 */
-  #app.portal-mode .sidebar { display: none; }
-  #app.portal-mode .content { max-width: 720px; margin: 0 auto; padding-top: 48px; }
+  .pill.ok { color: var(--ok); background: rgba(28, 155, 94, .12); }
   .card {
     background: var(--panel); border: 1px solid var(--stroke); border-radius: var(--radius);
-    padding: 18px 20px; box-shadow: var(--shadow);
-    backdrop-filter: blur(24px) saturate(1.4); -webkit-backdrop-filter: blur(24px) saturate(1.4);
+    padding: 24px; box-shadow: var(--shadow);
+    backdrop-filter: blur(26px) saturate(1.4);
+    -webkit-backdrop-filter: blur(26px) saturate(1.4);
   }
-  .card + .card { margin-top: 14px; }
-  .card h3 { margin: 0 0 6px; font-size: 16px; }
-  .card p { margin: 0 0 10px; color: var(--muted); line-height: 1.6; }
-  .muted { color: var(--muted); }
-  .small { font-size: 12.5px; }
-  .tiny { font-size: 11.5px; }
-  .row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-  .row-between { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-  .col { display: flex; flex-direction: column; gap: 8px; }
-  .grow { flex: 1; min-width: 0; }
+  h2 { margin: 0 0 8px; font-size: 20px; letter-spacing: -.02em; }
+  p { margin: 0 0 12px; }
+  p.small { font-size: 12.5px; color: var(--muted); }
+  code { font-family: ui-monospace, Menlo, monospace; font-size: 12px; background: var(--chip); padding: 1px 5px; border-radius: 5px; }
+  .field { margin: 14px 0; }
+  .field label { display: block; font-size: 12.5px; color: var(--muted); margin-bottom: 5px; }
+  .input {
+    width: 100%; padding: 10px 12px; border-radius: 11px; border: 1px solid var(--stroke);
+    background: var(--panel-strong); color: var(--text); font-size: 14px; outline: none;
+  }
+  .input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(47, 107, 255, .14); }
+  .input.mono { font-family: ui-monospace, Menlo, monospace; font-size: 12px; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .row.end { justify-content: flex-end; }
   .btn {
-    appearance: none; border: 1px solid transparent; border-radius: 10px; padding: 7px 14px;
-    font-size: 13px; font-weight: 600; cursor: pointer; background: var(--accent); color: var(--accent-ink);
-    transition: transform .08s ease, opacity .15s ease;
+    border: 0; border-radius: 11px; padding: 9px 15px; font: inherit; font-weight: 600;
+    cursor: pointer; background: var(--accent); color: var(--accent-ink);
   }
-  .btn:active { transform: scale(.97); }
-  .btn[disabled] { opacity: .45; cursor: default; }
-  .btn.secondary { background: var(--chip); color: var(--text); border-color: var(--stroke); }
-  .btn.danger { background: transparent; color: var(--danger); border-color: var(--stroke); }
-  .btn.small { padding: 4px 10px; font-size: 12px; border-radius: 8px; }
-  .btn.big { padding: 11px 22px; font-size: 14.5px; border-radius: 12px; }
-  .input, textarea.input, select.input {
-    width: 100%; padding: 9px 11px; border-radius: 10px; border: 1px solid var(--stroke-strong);
-    background: var(--panel-strong); color: var(--text); font: inherit; outline: none;
-  }
-  .input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent); }
-  textarea.input { min-height: 120px; resize: vertical; line-height: 1.55; }
-  .list { display: flex; flex-direction: column; gap: 8px; }
-  .item {
-    display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 12px;
-    background: var(--chip); border: 1px solid transparent;
-  }
-  .item:hover { border-color: var(--stroke-strong); }
-  .item .title { font-weight: 600; font-size: 13.5px; }
-  .item .desc { color: var(--muted); font-size: 12px; margin-top: 2px; line-height: 1.45; }
-  .pill { font-size: 11px; padding: 2px 8px; border-radius: 999px; background: var(--chip); color: var(--muted); white-space: nowrap; }
-  .pill.ok { background: color-mix(in srgb, var(--ok) 18%, transparent); color: var(--ok); }
-  .pill.warn { background: color-mix(in srgb, var(--warn) 18%, transparent); color: var(--warn); }
-  .pill.accent { background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--accent); }
-  .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(128px, 1fr)); gap: 10px; }
-  .stat { padding: 12px 14px; border-radius: 14px; background: var(--chip); cursor: pointer; }
-  .stat .num { font-size: 22px; font-weight: 700; letter-spacing: -.02em; }
-  .stat .label { font-size: 12px; color: var(--muted); margin-top: 2px; }
-  .tabs { display: flex; gap: 4px; padding: 4px; background: var(--chip); border-radius: 12px; width: fit-content; margin-bottom: 14px; flex-wrap: wrap; }
-  .tabs button { all: unset; padding: 6px 14px; border-radius: 9px; font-size: 13px; cursor: pointer; color: var(--muted); }
-  .tabs button.active { background: var(--panel-strong); color: var(--text); font-weight: 600; box-shadow: 0 2px 8px rgba(0,0,0,.08); }
-  .empty { padding: 26px 10px; text-align: center; color: var(--muted); font-size: 13px; }
-  .toast {
-    position: fixed; left: 50%; bottom: 26px; transform: translateX(-50%) translateY(20px);
-    background: rgba(20, 22, 28, .9); color: #fff; padding: 9px 16px; border-radius: 999px;
-    font-size: 13px; opacity: 0; transition: all .2s ease; pointer-events: none; z-index: 100;
-    max-width: 80vw;
-  }
-  .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
-  .modal-mask {
-    position: fixed; inset: 0; background: rgba(0, 0, 0, .36); display: flex; align-items: center;
-    justify-content: center; z-index: 60; backdrop-filter: blur(6px);
-  }
-  .modal {
-    width: min(520px, 92vw); max-height: 86vh; overflow-y: auto; border-radius: 20px; padding: 22px;
-    background: var(--panel-strong); border: 1px solid var(--stroke); box-shadow: var(--shadow);
-  }
-  .modal h3 { margin: 0 0 12px; font-size: 17px; }
-  .field { display: flex; flex-direction: column; gap: 6px; margin-bottom: 14px; }
-  .field label { font-size: 12.5px; color: var(--muted); }
-  .check { display: flex; align-items: flex-start; gap: 8px; font-size: 13px; line-height: 1.5; }
+  .btn:hover { filter: brightness(1.05); }
+  .btn:disabled { opacity: .55; cursor: default; }
+  .btn.secondary { background: var(--chip); color: var(--text); }
+  .btn.small { padding: 6px 11px; font-size: 12.5px; }
+  .check { display: flex; gap: 8px; align-items: flex-start; font-size: 12.5px; color: var(--muted); }
   .check input { margin-top: 3px; }
-  .banner { padding: 10px 14px; border-radius: 12px; font-size: 13px; line-height: 1.5; margin-bottom: 12px; }
-  .banner.warn { background: color-mix(in srgb, var(--warn) 16%, transparent); color: var(--warn); }
-  .banner.ok { background: color-mix(in srgb, var(--ok) 16%, transparent); color: var(--ok); }
-  .banner.danger { background: color-mix(in srgb, var(--danger) 14%, transparent); color: var(--danger); }
-  /* reader */
-  .reader { display: flex; gap: 16px; align-items: flex-start; }
-  .reader .chapters { width: 240px; flex: none; display: flex; flex-direction: column; gap: 4px; }
-  .reader .chapters button {
-    all: unset; padding: 7px 10px; border-radius: 9px; font-size: 12.5px; cursor: pointer; line-height: 1.4;
+  .status { margin-top: 12px; font-size: 12.5px; color: var(--muted); min-height: 18px; }
+  .status.error { color: var(--danger); }
+  .spinner {
+    width: 30px; height: 30px; margin: 4px 0 14px; border-radius: 50%;
+    border: 3px solid var(--chip); border-top-color: var(--accent);
+    animation: spin .9s linear infinite;
   }
-  .reader .chapters button:hover { background: var(--chip); }
-  .reader .chapters button.active { background: color-mix(in srgb, var(--accent) 16%, transparent); color: var(--accent); font-weight: 600; }
-  .reader .lesson { flex: 1; min-width: 0; }
-  .badge-done { color: var(--ok); font-size: 11px; margin-left: 4px; }
-  .md { line-height: 1.75; font-size: 14px; word-wrap: break-word; }
-  .md > *:first-child { margin-top: 0; }
-  .md > *:last-child { margin-bottom: 0; }
-  .md h1 { font-size: 21px; margin: 1.4em 0 10px; line-height: 1.3; }
-  .md h2 { font-size: 17px; margin: 1.3em 0 8px; line-height: 1.35; padding-bottom: 4px; border-bottom: 1px solid var(--stroke); }
-  .md h3 { font-size: 15px; margin: 1.2em 0 6px; }
-  .md p { margin: 0 0 10px; }
-  .md ul, .md ol { margin: 0 0 10px; padding-left: 22px; }
-  .md li { margin: 3px 0; }
-  .md code { font-family: ui-monospace, Menlo, monospace; font-size: 12.5px; background: var(--chip); padding: 1px 5px; border-radius: 5px; }
-  .md pre { background: var(--chip); padding: 12px; border-radius: 10px; overflow-x: auto; line-height: 1.55; }
-  .md pre code { background: transparent; padding: 0; }
-  .md blockquote { margin: 0 0 10px; padding: 6px 12px; border-left: 3px solid var(--accent); border-radius: 0 8px 8px 0; background: var(--chip); color: var(--muted); }
-  .md img { max-width: 100%; border-radius: 10px; margin: 6px 0; cursor: zoom-in; }
-  /* 只约束正文里自己写的 SVG 和 Mermaid 图；KaTeX 根号用内联 SVG 画，改它的 height 会让根号消失 */
-  .md > svg, .md p > svg { max-width: 100%; height: auto; }
-  .md .mermaid svg { max-width: 100%; height: auto; }
-  .md table { display: block; width: 100%; border-collapse: collapse; margin-bottom: 12px; overflow-x: auto; font-size: 13px; }
-  .md td, .md th { border: 1px solid var(--stroke); padding: 7px 11px; text-align: left; }
-  .md th { background: var(--chip); font-weight: 600; }
-  .md a { color: var(--accent); }
-  .md hr { margin: 1.6em 0; border: none; border-top: 1px solid var(--stroke); }
-  .md .katex-display { overflow-x: auto; overflow-y: hidden; padding: 5px 0; }
-  .md .math-block { margin: 1.2em 0; overflow-x: auto; overflow-y: hidden; }
-  .md .mermaid { margin: 1.2em 0; padding: 18px; border: 1px solid var(--stroke); border-radius: 12px; background: var(--chip); text-align: center; overflow-x: auto; }
-  .md .mermaid[data-processed="true"] { border-color: transparent; background: transparent; }
-  .md .table-scroll { margin-bottom: 10px; }
-  .md.md-inline { display: inline; }
-  .md.md-inline p { display: inline; margin: 0; }
-  /* quiz */
-  .question-card { margin-bottom: 12px; }
-  .option-row { display: flex; align-items: flex-start; gap: 8px; padding: 9px 11px; border-radius: 10px; background: var(--chip); cursor: pointer; margin-bottom: 6px; }
-  .option-row input { margin-top: 2px; }
-  .option-row.correct { background: color-mix(in srgb, var(--ok) 16%, transparent); }
-  .option-row.wrong { background: color-mix(in srgb, var(--danger) 14%, transparent); }
-  /* crossword */
-  .crossword-wrap { display: flex; gap: 20px; flex-wrap: wrap; align-items: flex-start; }
-  .cw-grid { display: grid; gap: 2px; }
-  .cw-cell { position: relative; width: 34px; height: 34px; }
-  .cw-cell input {
-    width: 100%; height: 100%; text-align: center; font-size: 16px; font-weight: 600; text-transform: uppercase;
-    border: 1px solid var(--stroke-strong); border-radius: 6px; background: var(--panel-strong); color: var(--text); outline: none;
+  @keyframes spin { to { transform: rotate(360deg); } }
+  @media (prefers-reduced-motion: reduce) { .spinner { animation: none; } }
+  .toast {
+    position: fixed; left: 50%; bottom: 26px; transform: translate(-50%, 12px);
+    background: rgba(20, 22, 28, .92); color: #fff; padding: 8px 14px; border-radius: 999px;
+    font-size: 12.5px; opacity: 0; pointer-events: none; transition: opacity .18s ease, transform .18s ease;
+    max-width: 88vw; text-align: center;
   }
-  .cw-cell input:focus { border-color: var(--accent); }
-  .cw-cell .cw-num { position: absolute; left: 2px; top: 0; font-size: 8px; color: var(--muted); pointer-events: none; }
-  .cw-clues { flex: 1; min-width: 220px; }
-  .cw-clues h4 { margin: 0 0 6px; font-size: 13px; color: var(--muted); }
-  .cw-clues ol { margin: 0 0 14px; padding-left: 20px; line-height: 1.7; font-size: 13px; }
-  .match-cols { display: flex; gap: 18px; flex-wrap: wrap; }
-  .match-col { display: flex; flex-direction: column; gap: 6px; flex: 1; min-width: 150px; }
-  .match-item { padding: 9px 12px; border-radius: 10px; background: var(--chip); cursor: pointer; font-size: 13.5px; border: 1px solid transparent; }
-  .match-item.selected { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent); }
-  .match-item.done { opacity: .45; pointer-events: none; }
-  .match-item.wrong { border-color: var(--danger); }
-  .checkin-big {
-    width: 148px; height: 148px; border-radius: 50%; border: 2px solid var(--stroke-strong);
-    background: var(--accent); color: var(--accent-ink); font-size: 16px; font-weight: 700; cursor: pointer;
-    display: flex; align-items: center; justify-content: center; flex-direction: column; gap: 4px;
-  }
-  .checkin-big.done { background: var(--chip); color: var(--ok); border-color: var(--ok); cursor: default; }
-  .checkin-big small { font-size: 11.5px; font-weight: 500; opacity: .8; }
-  .todo-item { display: flex; align-items: flex-start; gap: 10px; padding: 9px 12px; border-radius: 11px; background: var(--chip); }
-  .todo-item.done .title { text-decoration: line-through; color: var(--muted); }
-  .todo-item input[type=checkbox] { margin-top: 3px; }
-  .progress-bar { height: 6px; border-radius: 999px; background: var(--chip); overflow: hidden; }
-  .progress-bar > i { display: block; height: 100%; background: var(--accent); border-radius: 999px; }
-  .split-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
-  @media (max-width: 900px) { .split-2 { grid-template-columns: 1fr; } .sidebar { width: 176px; } .reader { flex-direction: column; } .reader .chapters { width: 100%; } }
+  .toast.show { opacity: 1; transform: translate(-50%, 0); }
 </style>
 </head>
 <body>
-<div id="app">
-  <aside class="sidebar">
-    <div class="brand">
+<div class="shell" id="xy-app">
+  <header class="brand">
+    <div class="logo" aria-hidden="true">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v15H6.5A2.5 2.5 0 0 0 4 20.5Z"/>
+        <path d="M4 5.5v15"/>
+        <path d="M8 7.5h8M8 11h5"/>
+      </svg>
+    </div>
+    <div>
       <h1>Micro Xueyuan</h1>
       <div class="sub" id="xy-site-label">星空学园</div>
     </div>
-    <nav class="nav" id="xy-nav"></nav>
-    <div class="sidebar-foot" id="xy-foot"></div>
-  </aside>
-  <main class="main">
-    <div class="topbar">
-      <h2 id="xy-title">Micro Xueyuan</h2>
-      <div class="spacer"></div>
-      <div class="row" id="xy-top-actions"></div>
-    </div>
-    <div class="content" id="xy-content">
-      <div class="empty">正在加载…</div>
-    </div>
+    <span class="pill" id="xy-status">正在连接</span>
+  </header>
+  <main class="card" id="xy-content">
+    <div class="spinner"></div>
+    <p class="small">正在读取登录状态…</p>
   </main>
 </div>
 <div class="toast" id="xy-toast"></div>
-<div id="xy-modal-root"></div>
-<script src="vendor/markdown-it.min.js"></script>
-<script src="vendor/katex/katex.min.js"></script>
-<script src="vendor/katex/auto-render.min.js"></script>
 <script src="xueyuan.js"></script>
 </body>
 </html>

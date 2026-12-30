@@ -266,7 +266,7 @@ class XueYuanBridge:
         return {"success": True}
 
     def site_enter_url(self) -> dict[str, Any]:
-        """用设备凭据换一次性网页登录地址，交给同一个窗口里的学院 iframe 加载。"""
+        """用设备凭据换一次性网页登录地址，给同一个窗口跳到学园。"""
         if not self.store.site_url:
             return {"success": False, "error": "请先设置站点地址", "need_setup": True}
         if not self.store.logged_in:
@@ -300,8 +300,11 @@ class XueYuanBridge:
             try:
                 manifest = self.client.bundle_manifest(self.store.token)
             except XueYuanError as exc:
-                result = self._handle_error(exc)
-                return result
+                # 专用代码下载失败不能反过来清掉刚登录拿到的凭据；失效由心跳/换票处理
+                return {
+                    "success": False, "error": exc.message,
+                    "need_login": exc.status in AUTH_ERROR_STATUSES,
+                }
             remote_hash = str(manifest.get("hash") or "")
             if not remote_hash:
                 return {"success": False, "error": "站点没有返回专用代码版本"}
@@ -314,7 +317,10 @@ class XueYuanBridge:
             try:
                 payload = self.client.bundle(self.store.token)
             except XueYuanError as exc:
-                return self._handle_error(exc)
+                return {
+                    "success": False, "error": exc.message,
+                    "need_login": exc.status in AUTH_ERROR_STATUSES,
+                }
             if str(payload.get("hash") or "") != remote_hash:
                 return {"success": False, "error": "下载的专用代码版本和清单对不上"}
             try:
@@ -359,23 +365,50 @@ class XueYuanBridge:
         return {"success": True, "url": url, "mode": "offline", "version": version}
 
     def portal_target(self) -> dict[str, Any]:
-        """打开 Micro Xueyuan 后要去哪里：在线进站点，离线用本地专用代码。"""
+        """打开 Micro Xueyuan 后要去哪里：在线先进站点，断网才用本地专用代码。"""
         if not self.store.site_url:
             return {"success": False, "error": "请先设置站点地址", "need_setup": True}
         if not self.store.logged_in:
             return {"success": False, "error": "请先登录", "need_login": True}
-        self._maybe_update_bundle(force=not self.bundle.installed())
+        # 先换票进站在线页面；不要每次开窗都同步等专用代码清单，那会把窗口拖慢好几秒
         site = self.site_enter_url()
         if site.get("success"):
             return {
                 "success": True, "url": site["url"], "mode": "site",
                 "host": site.get("host", ""),
             }
+        # 登录失效就回登录页，不能拿旧离线页冒充已登录状态
+        if site.get("need_login"):
+            return site
+        # 只有连不上站点时才回落到本地保存的专用代码；本地没有就拉一次
+        if not self.bundle.installed():
+            self._maybe_update_bundle(force=True)
         offline = self.offline_bundle_url()
         if offline.get("success"):
             offline["site_error"] = site.get("error") or ""
             return offline
         return site
+
+    def navigate_portal(self) -> dict[str, Any]:
+        """Resolve the portal target and start loading it in the hub window.
+
+        Loading from Python does not wait for the JS API promise round-trip,
+        so the window starts navigating as soon as the ticket is ready.
+        """
+        target = self.portal_target()
+        if not target.get("success"):
+            return target
+        url = str(target.get("url") or "")
+        with self._lock:
+            window = self._hub_window
+        loaded = bool(window is not None and url)
+        if loaded:
+            # Let the JS API promise resolve on the current page before the
+            # window navigates away; otherwise pywebview logs a lost callback.
+            threading.Timer(0.25, self._load_window, args=(window, url)).start()
+        result = dict(target)
+        result["navigating"] = loaded
+        return result
 
     def _load_window(self, window: Any, url: str) -> bool:
         if window is None or not url:
