@@ -1,5 +1,5 @@
 /* Micro Xueyuan 连接页：只负责站点设置、登录和跳到星空学园。
- * 离线资料库、课程、题库等界面全部由学园下发的离线专用代码提供，
+ * 离线资料库、课程、题库等界面全部由学园下发的离线页面提供，
  * 客户端里不再保留旧版资料库页面。 */
 (function () {
   'use strict';
@@ -148,7 +148,7 @@
     return `
       <div class="spinner" aria-hidden="true"></div>
       <h2>正在打开星空学园…</h2>
-      <p class="small">正在获取登录地址${state.bundle_installed ? '；断网时会改用本地离线专用代码' : ''}。</p>`;
+      <p class="small">正在获取登录地址${state.bundle_installed ? '；断网时会改用本地离线资料库' : ''}。</p>`;
   }
 
   function render() {

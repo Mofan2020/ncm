@@ -616,6 +616,8 @@ class XueYuanOffline:
             self._data["courses"][slug] = {
                 "course": course,
                 "chapters": payload.get("chapters") or [],
+                "revision": str(payload.get("revision") or course.get("revision") or ""),
+                "updated_at": str(course.get("updated_at") or ""),
                 "downloaded_at": _now_iso(),
             }
             self._save()
@@ -630,6 +632,8 @@ class XueYuanOffline:
             self._data["banks"][bank_id] = {
                 "bank": bank,
                 "questions": payload.get("questions") or [],
+                "revision": str(payload.get("revision") or bank.get("revision") or ""),
+                "updated_at": str(bank.get("updated_at") or ""),
                 "downloaded_at": _now_iso(),
             }
             self._save()
@@ -648,6 +652,7 @@ class XueYuanOffline:
         with self._lock:
             self._data["library"][item_id] = {
                 **meta,
+                "revision": str(meta.get("revision") or ""),
                 "path": rel,
                 "size_bytes": len(data),
                 "downloaded_at": _now_iso(),
@@ -693,6 +698,18 @@ class XueYuanOffline:
                 "layout": str(page.get("layout") or "default"),
             })
 
+        page_names = [str(page.get("name") or "") for page in pages]
+        entry = bundle.get("entry") if isinstance(bundle.get("entry"), dict) else {}
+        entry_page = str(entry.get("page") or "")
+        if entry_page not in page_names:
+            if "index" in page_names:
+                entry_page = "index"
+            elif page_names:
+                entry_page = page_names[0]
+            else:
+                entry_page = ""
+        entry_label = str(entry.get("label") or plugin.get("name") or plugin_id)
+
         with self._lock:
             self._data["plugins"][plugin_id] = {
                 "id": plugin_id,
@@ -700,6 +717,9 @@ class XueYuanOffline:
                 "version": plugin.get("version") or "",
                 "description": plugin.get("description") or "",
                 "pages": pages,
+                "entry": {"label": entry_label, "page": entry_page},
+                "revision": str(bundle.get("revision") or plugin.get("revision") or ""),
+                "updated_at": str(bundle.get("updated_at") or ""),
                 "downloaded_at": _now_iso(),
             }
             self._save()
@@ -1217,6 +1237,8 @@ class XueYuanOffline:
                     "title": str((entry.get("course") or {}).get("title") or slug),
                     "subject": str((entry.get("course") or {}).get("subject") or ""),
                     "lesson_count": sum(len(ch.get("lessons") or []) for ch in entry.get("chapters") or []),
+                    "revision": str(entry.get("revision") or ""),
+                    "updated_at": str(entry.get("updated_at") or (entry.get("course") or {}).get("updated_at") or ""),
                     "downloaded_at": entry.get("downloaded_at"),
                 }
                 for slug, entry in (data.get("courses") or {}).items()
@@ -1227,6 +1249,8 @@ class XueYuanOffline:
                     "title": str((entry.get("bank") or {}).get("title") or bank_id),
                     "subject": str((entry.get("bank") or {}).get("subject") or ""),
                     "question_count": len(entry.get("questions") or []),
+                    "revision": str(entry.get("revision") or ""),
+                    "updated_at": str(entry.get("updated_at") or (entry.get("bank") or {}).get("updated_at") or ""),
                     "downloaded_at": entry.get("downloaded_at"),
                 }
                 for bank_id, entry in (data.get("banks") or {}).items()
@@ -1238,6 +1262,8 @@ class XueYuanOffline:
                     "filename": str(entry.get("filename") or ""),
                     "kind": str(entry.get("file_kind") or "other"),
                     "size_bytes": int(entry.get("size_bytes") or 0),
+                    "revision": str(entry.get("revision") or ""),
+                    "updated_at": str(entry.get("updated_at") or ""),
                     "downloaded_at": entry.get("downloaded_at"),
                 }
                 for entry in (data.get("library") or {}).values()
@@ -1249,11 +1275,22 @@ class XueYuanOffline:
                     "version": str(entry.get("version") or ""),
                     "description": str(entry.get("description") or ""),
                     "pages": entry.get("pages") or [],
+                    "entry": entry.get("entry") or {
+                        "label": str(entry.get("name") or entry.get("id") or ""),
+                        "page": next((
+                            str(page.get("name") or "")
+                            for page in (entry.get("pages") or [])
+                            if str(page.get("name") or "") == "index"
+                        ), str((entry.get("pages") or [{}])[0].get("name") or "") if entry.get("pages") else ""),
+                    },
+                    "revision": str(entry.get("revision") or ""),
+                    "updated_at": str(entry.get("updated_at") or ""),
                     "downloaded_at": entry.get("downloaded_at"),
                 }
                 for entry in (data.get("plugins") or {}).values()
             ],
         }
+        updates = self._compute_updates(data)
         return {
             "site_url": data.get("site_url") or "",
             "updated_at": data.get("updated_at"),
@@ -1269,7 +1306,63 @@ class XueYuanOffline:
             "queue": data.get("queue") or [],
             "last_sync_at": data.get("last_sync_at"),
             "last_sync_error": data.get("last_sync_error") or "",
+            "updates": updates,
         }
+
+    def updates(self) -> list[dict[str, Any]]:
+        """Items whose local copy differs from the latest downloaded catalogue."""
+        with self._lock:
+            data = json.loads(json.dumps(self._data))
+        return self._compute_updates(data)
+
+    @staticmethod
+    def _compute_updates(data: dict[str, Any]) -> list[dict[str, Any]]:
+        """Compare downloaded revisions with the latest catalogue revisions."""
+        catalog = data.get("catalog") or {}
+        specs = (
+            ("course", "courses", "courses", "slug"),
+            ("bank", "banks", "banks", "id"),
+            ("library", "library", "library", "id"),
+            ("plugin", "plugins", "plugins", "id"),
+        )
+        updates: list[dict[str, Any]] = []
+        for kind, store_key, list_key, id_key in specs:
+            cloud_map: dict[str, dict[str, Any]] = {}
+            for item in catalog.get(list_key) or []:
+                if not isinstance(item, dict) or item.get(id_key) is None:
+                    continue
+                cloud_map[str(item.get(id_key))] = item
+            for local_key, entry in (data.get(store_key) or {}).items():
+                if not isinstance(entry, dict) or str(local_key) not in cloud_map:
+                    continue
+                cloud = cloud_map[str(local_key)]
+                cloud_revision = str(cloud.get("revision") or "")
+                if not cloud_revision:
+                    continue
+                local_revision = str(entry.get("revision") or "")
+                # An entry downloaded before revision tracking has no local
+                # revision; flag it once so the user can refresh it and get a
+                # content hash for future checks.
+                changed = (local_revision != cloud_revision) if local_revision else True
+                if not changed:
+                    continue
+                if kind == "course":
+                    title = str(cloud.get("title") or (entry.get("course") or {}).get("title") or local_key)
+                elif kind == "bank":
+                    title = str(cloud.get("title") or (entry.get("bank") or {}).get("title") or local_key)
+                elif kind == "library":
+                    title = str(cloud.get("title") or entry.get("title") or local_key)
+                else:
+                    title = str(cloud.get("name") or entry.get("name") or local_key)
+                updates.append({
+                    "kind": kind,
+                    "key": str(local_key),
+                    "title": title,
+                    "local_revision": local_revision,
+                    "cloud_revision": cloud_revision,
+                    "updated_at": str(cloud.get("updated_at") or ""),
+                })
+        return updates
 
     # ---- offline plugin API (sketchpad and similar) -----------------------
 

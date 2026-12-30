@@ -718,6 +718,22 @@ class XueYuanBridge:
         payload["offline"] = self.offline.state()
         return payload
 
+    def check_updates(self) -> dict[str, Any]:
+        """Refresh the cloud catalogue and return the downloaded items that differ."""
+        if not self.store.logged_in:
+            return {"success": False, "error": "请先登录", "need_login": True,
+                    "offline": self.offline.state()}
+        try:
+            self._refresh_overview_inner()
+        except XueYuanError as exc:
+            payload = self._handle_error(exc)
+            payload["offline"] = self.offline.state()
+            return payload
+        payload = self._state_payload()
+        payload["offline"] = self.offline.state()
+        payload["updates"] = payload["offline"].get("updates") or []
+        return payload
+
     def get_course(self, slug: str) -> dict[str, Any]:
         entry = self.offline.course(str(slug or ""))
         if not entry:

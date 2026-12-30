@@ -25,6 +25,7 @@ for (const oldAct of ['course-download', 'bank-download', 'library-download', 'g
     assert.ok(!source.includes(`'${oldAct}'`), `old offline action ${oldAct} should be gone`);
 }
 assert.ok(!source.includes('离线资料库</h3>'), 'hub should not render the old offline library card');
+assert.ok(!source.includes('离线专用代码'), 'hub UI must not show the internal bundle label');
 
 // 只留下连接、登录和跳转
 assert.ok(html.includes('id="xy-content"'), 'hub needs the content root');

@@ -4597,3 +4597,11 @@ Bangumi 的规则源在客户端里显示「规则不能用：{detail}」（`ban
 - 桥接与界面：`GuiBridge.apple_music_available()` 判断平台；`download_song_to_apple_music(song)` 用 `quality="best"` 在后台线程下载，再交给 `src/core/apple_music.py` 导入，进度和结果通过 `onAppleMusicImportStatus` / `onAppleMusicImportResult` 发给界面。`apple_music.py` 用 `/usr/bin/osascript` 调 `Music.app` 的 `add ... to library playlist 1`，权限错误 `-1743` 单独归类，FLAC 用 `/usr/bin/afconvert -f m4af -d alac` 转成 ALAC 临时文件并补写标签，导入后删除临时文件。`main.spec` 加 `NSAppleEventsUsageDescription`。前端在歌曲行、搜索结果/队列行和播放栏加 Apple Music 按钮（仅在 macOS 可用时显示），i18n 新增 `apple_music` 一组键与 `download.level_best`。
 - 测试：`tests/test_audio_tags.py` 12 条（MP3/FLAC/M4A 标签读写、封面、歌词、音频原样、stco 偏移、无效文件、Apple Music 模拟 osascript/权限/FLAC 转换清理、下载器真实 HTTP 写标签、桥接队列与回调、音质顺序）；`scripts/check-apple-music.mjs` 校验前端按钮、平台显示守卫、桥接方法与结果提示，已加入 `tests/test_node_checks.py`。
 - 未验证：没有在真实 `Music.app` 里执行导入（避免修改星的资料库），AppleScript 只做了 `osacompile` 语法校验与模拟调用；没有在真实 pywebview 窗口里点过新按钮，需要在 macOS 上由星实际点一次并允许「音乐」控制权限。Windows 不支持 Apple Music 导入，按钮会隐藏。
+
+
+## 离线资料库更新检查与插件单一入口（2026-12-30，v3.49.0）
+
+- 学园下发的离线资料库在课程、题库、资料、插件更新后没有提示；插件按 manifest 页面生成多个打开按钮，与网页端一个入口不一致；离线资料库副标题还显示内部文案「离线专用代码」。
+- `XueYuanOffline` 保存每项下载的 `revision` 与 `updated_at`，插件额外保存 `entry {label, page}`。新增 `updates()` / `_compute_updates()` 将本地 revision 与当前目录比对，state 返回 `updates`；旧下载没有 revision 时首次检查标为可更新，更新一次后按修订号判断。新增桥接方法 `check_updates()` 刷新 overview 后返回 `updates` 与离线状态；未登录返回 `need_login`。
+- 离线资料库前端加入「发现 N 项可更新」卡片、检查更新按钮与每项更新按钮，只有用户点击才调用 `download`，不自动覆盖本地内容；插件只保留一个打开按钮，使用离线状态里的 `entry.page`；hub 页面去掉「离线专用代码」文案。
+- 测试：`tests/test_xueyuan.py` 新增修订号比对、旧下载首次提示、桥接 `check_updates` 三项；`scripts/check-xueyuan-hub.mjs` 增加文案检查；全量 `pytest -q` 与 node 检查全过。

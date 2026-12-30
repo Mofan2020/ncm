@@ -179,6 +179,69 @@ def test_offline_download_and_overview(offline, store, tmp_path):
     assert offline.library_file_path("3") is None
 
 
+def test_offline_update_check_flags_changed_downloads(offline):
+    site = "https://xueyuan.test"
+    offline.reset_for_site(site)
+    overview = {
+        "user": {"id": 7},
+        "generated_at": "2026-12-30T10:00:00+08:00",
+        "courses": [{"slug": "math-8", "title": "数学", "updated_at": "2026-12-30", "revision": "r1"}],
+        "banks": [{"id": 2, "title": "题库", "updated_at": "2026-12-30", "revision": "b1"}],
+        "library": [{"id": 3, "title": "讲义", "filename": "讲义.pdf", "size_bytes": 4,
+                     "updated_at": "2026-12-30", "revision": "l1"}],
+        "plugins": [{"id": PLUGIN_ID, "name": "几何画板", "version": "1.0", "revision": "p1",
+                     "entry": {"label": "几何画板", "page": "index"}}],
+        "game": {"words": [], "pairs": []},
+        "notes": [], "todos": {"lists": [], "items": []}, "checkin": {},
+    }
+    offline.apply_overview(overview, site)
+    offline.save_course({"course": {"slug": "math-8", "title": "数学"}, "chapters": [],
+                         "revision": "r1"})
+    offline.save_bank({"bank": {"id": 2, "title": "题库"}, "questions": [], "revision": "b1"})
+    offline.save_library({"id": 3, "title": "讲义", "filename": "讲义.pdf", "revision": "l1"}, b"data")
+    offline.save_plugin({
+        "plugin": {"id": PLUGIN_ID, "name": "几何画板", "version": "1.0"},
+        "pages": [{"name": "index", "html": "<div>board</div>"},
+                  {"name": "board", "html": "<div>board</div>"}],
+        "entry": {"label": "几何画板", "page": "index"},
+        "revision": "p1", "styles": [], "files": [],
+    })
+    state = offline.state()
+    assert state["updates"] == []
+    plugin = state["downloaded"]["plugins"][0]
+    assert plugin["entry"] == {"label": "几何画板", "page": "index"}
+    assert plugin["revision"] == "p1"
+
+    overview["courses"][0].update({"title": "数学 新版", "revision": "r2"})
+    offline.apply_overview(overview, site)
+    updates = offline.state()["updates"]
+    assert len(updates) == 1
+    assert updates[0]["kind"] == "course" and updates[0]["key"] == "math-8"
+    assert updates[0]["cloud_revision"] == "r2"
+    # The local copy is untouched until the user chooses to update.
+    assert offline.course("math-8")["course"]["title"] == "数学"
+
+    offline.save_course({"course": {"slug": "math-8", "title": "数学 新版"}, "chapters": [],
+                         "revision": "r2"})
+    assert offline.state()["updates"] == []
+
+
+def test_offline_legacy_download_is_flagged_for_first_revision(offline):
+    site = "https://xueyuan.test"
+    offline.reset_for_site(site)
+    offline.apply_overview({
+        "user": {"id": 1},
+        "banks": [{"id": 2, "title": "题库", "revision": "b1"}],
+        "courses": [], "library": [], "plugins": [],
+        "game": {"words": [], "pairs": []}, "notes": [],
+        "todos": {"lists": [], "items": []}, "checkin": {},
+    }, site)
+    offline.save_bank({"bank": {"id": 2, "title": "题库"}, "questions": []})
+    updates = offline.state()["updates"]
+    assert len(updates) == 1 and updates[0]["kind"] == "bank"
+    assert updates[0]["local_revision"] == ""
+
+
 def test_plugin_bundle_is_rewritten_for_offline(offline):
     offline.reset_for_site("https://xueyuan.test")
     html = (
@@ -440,6 +503,36 @@ def test_bridge_plugin_offline_api_and_sync_contract(isolated_home, monkeypatch)
     bridge.save_note("离线笔记", "内容")
     result = bridge.sync_now()
     assert result["success"] is True and result["pending"] == 0
+
+
+def test_bridge_check_updates_refreshes_catalog(isolated_home, monkeypatch):
+    bridge, gui = _bridge(isolated_home, monkeypatch)
+    bridge.set_site("xueyuan.test", False)
+    overview = {
+        "user": {"id": 1}, "courses": [{"slug": "math-8", "title": "数学", "revision": "r1"}],
+        "banks": [], "library": [], "plugins": [],
+        "game": {"words": [], "pairs": []}, "notes": [],
+        "todos": {"lists": [], "items": []}, "checkin": {},
+    }
+    monkeypatch.setattr(bridge.client, "exchange_code", lambda code: {
+        "token": "xysk_t", "expires_at": "2099-01-01T00:00:00+08:00", "device_id": 1, "user": {"id": 1},
+    })
+    monkeypatch.setattr(bridge.client, "overview", lambda token: overview)
+    bridge.login_with_secret(build_secret("https://xueyuan.test", "c"))
+    bridge.offline.save_course({"course": {"slug": "math-8", "title": "数学"},
+                                "chapters": [], "revision": "r1"})
+    assert bridge.check_updates()["updates"] == []
+
+    overview["courses"][0]["revision"] = "r2"
+    result = bridge.check_updates()
+    assert result["success"] is True
+    assert result["updates"][0]["kind"] == "course" and result["updates"][0]["key"] == "math-8"
+    assert result["offline"]["updates"][0]["cloud_revision"] == "r2"
+
+    # Unauthenticated check reports need_login instead of pretending it was checked.
+    bridge.store.clear_auth()
+    denied = bridge.check_updates()
+    assert denied["success"] is False and denied["need_login"] is True
 
 
 def test_media_server_resolves_xueyuan_files_safely(isolated_home):
