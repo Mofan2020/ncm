@@ -70,7 +70,8 @@ bundle can never reach a release.
 | `src/core/jjwxc_download.py` | Downloads a book's free chapters as TXT (VIP chapters are skipped) |
 | `src/core/ao3.py` | `Ao3Client` — Archive of Our Own read-only client: search, work, chapter, mirror fallback, DokiNet PoW |
 | `src/core/ao3_store.py` | Local AO3 favourites (`ao3.json`, max 1000) |
-| `src/core/youtube_download.py` | `YouTubeDownloader` — yt-dlp download (merge to mp4 when ffmpeg is available) |
+| `src/core/youtube_download.py` | `YouTubeDownloader` — yt-dlp download (managed CLI or bundled module, merge to mp4 when ffmpeg is available) |
+| `src/core/ytdlp_runtime.py` | `YtDlpRuntime` — bundled yt-dlp version, separate GitHub Release update with SHA-256 check |
 | `src/gui/ao3_bridge.py` | `Ao3Bridge` — AO3 search/work/chapter, local favourites, mirror list |
 | `src/core/backup.py` | `.ncmbk` export/import of the account data of both services |
 | `src/auth/login.py` | `LoginManager` — NetEase QR / phone captcha / cookie import |
@@ -80,7 +81,7 @@ bundle can never reach a release.
 | `src/gui/bridge.py` | `GuiBridge` — every JS-callable method (returns JSON-safe data) |
 | `src/gui/bilibili_bridge.py` | `BilibiliBridge` — translates the Bilibili client for the frontend |
 | `src/gui/theme.py` | Native window chrome: macOS `NSAppearance`, Windows dark title bar |
-| `src/gui/assets/` | `index.html` (markup + no-flash theme bootstrap), `style.css`, `app.js`, `bili-player.js`, `bili-player.html` + `bili-player-window.js` (the Bilibili player window), `jjwxc.js` + `jjwxc-reader.js` + `jjwxc-reader-window.js` + `jjwxc-reader.html` + `jjwxc-reader.css` (the JJWXC novel page and its reader window), `youtube.js` (YouTube page, player modal, download controls), `ao3.js` (AO3 page: search, detail, reader, mirrors), `audio-fx.js` (Web Audio equalizer + 3D surround graph) |
+| `src/gui/assets/` | `index.html` (markup + no-flash theme bootstrap), `style.css`, `app.js`, `bili-player.js`, `bili-player.html` + `bili-player-window.js` (the Bilibili player window), `jjwxc.js` + `jjwxc-reader.js` + `jjwxc-reader-window.js` + `jjwxc-reader.html` + `jjwxc-reader.css` (the JJWXC novel page and its reader window), `youtube.js` (YouTube page: search results, link download, yt-dlp update, local favourites), `ao3.js` (AO3 page: search, detail, reader, mirrors), `audio-fx.js` (Web Audio equalizer + 3D surround graph) |
 | `tests/` | pytest suite: crypto, api, downloader, settings, i18n, theme, bridge, live, library, localmusic, mediaserver, lyrics, player bridge (`tests/audio_fixtures.py` synthesises real MP3/FLAC bytes) |
 | `scripts/check-player-js.mjs` | Statistical checks for the frontend queue logic (node, run manually) |
 
@@ -427,11 +428,15 @@ Default mirror list (`DEFAULT_MIRRORS`): official `archiveofourown.org`, alias
 The DokiNet mirrors require a SHA-256 PoW (`parse_challenge` / `solve_pow`), the
 `pin_uam_pass` cookie is reused afterwards.
 
-**YouTube addresses are resolved with yt-dlp** (`YouTubeClient._extract_info`): the
-ANDROID InnerTube client no longer reliably returns muxed sound-bearing streams.
-Playback still uses the best muxed MP4 through the local media server; downloading
-(`YouTubeDownloader`) prefers H.264 + AAC merged into mp4 when ffmpeg is present and
-falls back to a single muxed format without it.
+**YouTube is download-only in the UI.** Search still uses the WEB InnerTube endpoint;
+there is no in-app player or comment modal. A result card or a pasted link goes straight
+to `YouTubeDownloader`. The bundled `yt_dlp` Python module is always present, and
+`YtDlpRuntime` can additionally install a standalone `yt-dlp` binary under the user's
+config directory (`yt-dlp/yt-dlp` or `yt-dlp.exe`) from the official GitHub Release
+with a SHA-256 check; once present, downloads run the managed CLI (`--no-simulate`,
+progress/print markers, cancellation kills the process), otherwise they fall back to
+the bundled module. Both paths accept a video id or a direct URL and prefer H.264 + AAC
+merged into mp4 when ffmpeg is present.
 
 **Sound effects** (`src/gui/assets/audio-fx.js`) are a Web Audio chain — preamp, ten
 peaking biquads (32 Hz–16 kHz), dry path plus a delayed/inverted stereo-widening wet

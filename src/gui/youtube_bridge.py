@@ -10,6 +10,7 @@ from typing import Any
 from src.core.youtube import YouTubeClient
 from src.core.youtube_download import YouTubeDownloader
 from src.core.youtube_store import YouTubeStore
+from src.core.ytdlp_runtime import YtDlpRuntime
 
 log = logging.getLogger(__name__)
 
@@ -21,10 +22,12 @@ class YouTubeBridge:
 
     def __init__(self, client: YouTubeClient | None = None,
                  store: YouTubeStore | None = None,
-                 media: Any = None) -> None:
+                 media: Any = None,
+                 runtime: YtDlpRuntime | None = None) -> None:
         self.client = client or YouTubeClient()
         self.store = store or YouTubeStore()
         self.media = media
+        self.runtime = runtime or YtDlpRuntime()
         self._download_cancel: threading.Event | None = None
         self._download_lock = threading.Lock()
 
@@ -115,18 +118,20 @@ class YouTubeBridge:
                 "count": len(self.store.favorites())}
 
     # ---------------------------------------------------------------- download
-    def download(self, video_id: str, *, quality: int = 0,
+    def download(self, video_id: str = "", *, quality: int = 0,
                  meta: dict[str, Any] | None = None,
                  download_dir: str = "",
-                 progress: Callable[[dict[str, Any]], None] | None = None) -> dict[str, Any]:
-        """Download one video through :class:`YouTubeDownloader`.
+                 progress: Callable[[dict[str, Any]], None] | None = None,
+                 url: str = "") -> dict[str, Any]:
+        """Download one video (or a pasted link) through :class:`YouTubeDownloader`.
 
         One download at a time: a second call while one is in flight is
         refused instead of silently starting a parallel yt-dlp.
         """
         vid = str(video_id or "").strip()
-        if not vid:
-            return {"success": False, "message": "缺少视频编号"}
+        link = str(url or "").strip()
+        if not vid and not link:
+            return {"success": False, "message": "缺少视频编号或链接"}
         with self._download_lock:
             if self._download_cancel is not None:
                 return {"success": False, "busy": True, "message": "已有下载在进行"}
@@ -135,9 +140,12 @@ class YouTubeBridge:
         try:
             title = str((meta or {}).get("title") or "")
             directory = download_dir or str(Path.home() / "Downloads")
-            return YouTubeDownloader(directory).download(
+            downloader = YouTubeDownloader(directory)
+            if hasattr(downloader, "runtime"):
+                downloader.runtime = self.runtime
+            return downloader.download(
                 vid, quality=int(quality or 0), on_progress=progress,
-                cancel=cancel, title=title)
+                cancel=cancel, title=title, url=link)
         finally:
             with self._download_lock:
                 if self._download_cancel is cancel:
@@ -152,3 +160,14 @@ class YouTubeBridge:
                     "message": "没有正在进行的下载"}
         cancel.set()
         return {"success": True, "cancelled": True}
+
+    # ---------------------------------------------------------------- yt-dlp
+    def ytdlp_status(self) -> dict[str, Any]:
+        """返回内置与独立更新过的 yt-dlp 版本，供界面显示。"""
+        return {"success": True, **self.runtime.status()}
+
+    def update_ytdlp(self, *,
+                     progress: Callable[[dict[str, Any]], None] | None = None,
+                     verify: bool = True) -> dict[str, Any]:
+        """下载并启用最新的独立 yt-dlp；内置副本始终保留。"""
+        return self.runtime.update(on_progress=progress, verify=verify)

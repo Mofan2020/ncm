@@ -836,6 +836,8 @@ function fillSettingsForm() {
     setValue('theme-select', s.ui.theme);
     setValue('card-size-select', s.ui.card_size || 'medium');
     applyCardSize(s.ui.card_size || 'medium');
+    applyHiddenSectionsToForm(s.ui.hidden_sections || []);
+    applyHomeSectionVisibility(s.ui.hidden_sections || []);
     setChecked('overwrite-files-check', s.download.overwrite);
     setChecked('download-lyrics-check', s.download.download_lyrics);
     setChecked('lyrics-translation-check', s.download.lyrics_translation);
@@ -970,6 +972,41 @@ function fillLanguageSelect(current) {
         select.appendChild(option);
     });
     select.value = current || 'zh_cn';
+}
+
+/** 首页可以隐藏的分区：和 settings.py 的 HOME_SECTION_KEYS 保持一致。 */
+const HOME_HIDEABLE_SECTIONS = [
+    'netease', 'local-video', 'bili', 'pixiv', 'youtube',
+    'ao3', 'jjwxc', 'search', 'xueyuan'
+];
+
+function applyHiddenSectionsToForm(hidden) {
+    const hiddenSet = new Set((hidden || []).map(String));
+    document.querySelectorAll('#home-section-toggles input[data-home-section]').forEach((box) => {
+        box.checked = !hiddenSet.has(String(box.dataset.homeSection || ''));
+    });
+}
+
+function readHiddenSectionsFromForm() {
+    const hidden = [];
+    document.querySelectorAll('#home-section-toggles input[data-home-section]').forEach((box) => {
+        if (!box.checked) hidden.push(String(box.dataset.homeSection || ''));
+    });
+    return hidden.filter((key) => HOME_HIDEABLE_SECTIONS.indexOf(key) >= 0);
+}
+
+/**
+ * 隐藏首页上不想看的分区卡片。
+ * Bangumi 卡片是暂时下线的，不能因为这里没列它就重新露出来；设置卡片本身始终保留。
+ */
+function applyHomeSectionVisibility(hidden) {
+    const hiddenSet = new Set((hidden || []).map(String));
+    document.querySelectorAll('#home-grid .home-card[data-entry]').forEach((card) => {
+        const key = String(card.dataset.entry || '');
+        if (key === 'bangumi' || key === 'settings') return;
+        if (HOME_HIDEABLE_SECTIONS.indexOf(key) < 0) return;
+        card.hidden = hiddenSet.has(key);
+    });
 }
 
 function renderFolderList() {
@@ -1159,6 +1196,7 @@ async function saveSettings() {
             background_dim: parseInt(document.getElementById('background-dim').value, 10),
             glass: document.getElementById('glass-check').checked,
             accent_from_background: document.getElementById('accent-check').checked,
+            hidden_sections: readHiddenSectionsFromForm(),
             desktop_lyrics_font_size: parseInt(document.getElementById('desktop-lyrics-font-size').value, 10),
             desktop_lyrics_color: document.getElementById('desktop-lyrics-color').value,
             desktop_lyrics_opacity: parseFloat(document.getElementById('desktop-lyrics-opacity').value),
@@ -3299,6 +3337,13 @@ function upsertQueueItem(task) {
 function onYoutubeDownloadProgress(payload) {
     if (window.YouTubeUI && typeof YouTubeUI.onDownloadProgress === 'function') {
         YouTubeUI.onDownloadProgress(payload);
+    }
+}
+
+/** 独立更新 yt-dlp 的进度：后端 _call_js('onYoutubeYtdlpProgress') 的入口。 */
+function onYoutubeYtdlpProgress(payload) {
+    if (window.YouTubeUI && typeof YouTubeUI.onYtdlpProgress === 'function') {
+        YouTubeUI.onYtdlpProgress(payload);
     }
 }
 

@@ -348,6 +348,7 @@ class GuiBridge:
                 "background_blur": self.settings.ui.background_blur,
                 "background_dim": self.settings.ui.background_dim,
                 "glass": self.settings.ui.glass,
+                "hidden_sections": list(self.settings.ui.hidden_sections or []),
                 "accent_from_background": self.settings.ui.accent_from_background,
                 # 自动更新的两个开关和「跳过的版本」：漏进回包的话，
                 # 设置面板读回来永远是默认值。
@@ -494,6 +495,8 @@ class GuiBridge:
                     "language", "theme", "remember_window_size", "background_image",
                     "background_blur", "background_dim", "glass",
                     "accent_from_background",
+                    # 首页分区卡片隐藏列表：不在白名单里，勾选保存后会静默丢失。
+                    "hidden_sections",
                     # 作品卡片的大小：B 站和 Pixiv 的作品列表一起变。
                     # 不在这张表里的话，下拉框选了也存不下来。
                     "card_size",
@@ -3327,7 +3330,7 @@ class GuiBridge:
         return Path(str(chosen))
 
     # ---------------------------------------------------------------- YouTube
-    # 无账号、只读：搜索、看视频、读评论；收藏只写本地 JSON。
+    # 无账号、只读：搜索、读评论、下载由 yt-dlp 负责；收藏只写本地 JSON。
     def youtube_search(self, keyword: str = "", page: int = 1) -> dict[str, Any]:
         return self.youtube.search(keyword, page=page)
 
@@ -3339,12 +3342,24 @@ class GuiBridge:
         return self.youtube.comments(video_id, continuation=continuation)
 
     def youtube_download(self, video_id: str = "", quality: int = 0,
-                         meta: dict[str, Any] | None = None) -> dict[str, Any]:
-        """把一条 YouTube 视频下载到下载目录（进度沿 ``onYoutubeDownloadProgress`` 推）。"""
+                         meta: dict[str, Any] | None = None,
+                         url: str = "") -> dict[str, Any]:
+        """下载一条 YouTube 视频或直接输入的链接（进度沿 ``onYoutubeDownloadProgress`` 推）。"""
         return self.youtube.download(
-            video_id, quality=int(quality or 0), meta=meta or {},
+            video_id, quality=int(quality or 0), meta=meta or {}, url=url,
             download_dir=self._download_dir(),
             progress=lambda payload: self._call_js("onYoutubeDownloadProgress", payload),
+        )
+
+    def youtube_ytdlp_status(self) -> dict[str, Any]:
+        """内置与独立更新过的 yt-dlp 版本信息。"""
+        return self.youtube.ytdlp_status()
+
+    def youtube_ytdlp_update(self) -> dict[str, Any]:
+        """下载并启用最新版独立 yt-dlp（进度沿 ``onYoutubeYtdlpProgress`` 推）。"""
+        return self.youtube.update_ytdlp(
+            progress=lambda payload: self._call_js("onYoutubeYtdlpProgress", payload),
+            verify=not self.settings.ui.update_skip_ssl_verify,
         )
 
     def youtube_cancel_download(self, video_id: str = "") -> dict[str, Any]:

@@ -323,6 +323,13 @@ class Ao3Settings:
     mirrors: list[str] = field(default_factory=list)
 
 
+#: 首页可以隐藏的分区卡片（设置入口本身保留在右上角，不参与隐藏）。
+HOME_SECTION_KEYS = (
+    "netease", "local-video", "bili", "pixiv", "youtube",
+    "ao3", "jjwxc", "search", "xueyuan",
+)
+
+
 @dataclass
 class UISettings:
     """UI-related settings."""
@@ -332,6 +339,9 @@ class UISettings:
     #: 作品卡片显示多大：``small`` / ``medium`` / ``large``。
     #: B 站和 Pixiv 的作品列表都用同一个网格，所以这一项两边一起变。
     card_size: str = "medium"
+    #: 首页上不显示的分区卡片键（见 ``HOME_SECTION_KEYS``）。空列表表示全部显示；
+    #: 老配置文件里没有这个键，默认就是全部显示。
+    hidden_sections: list[str] = field(default_factory=list)
     window_width: int = 1080
     window_height: int = 720
     remember_window_size: bool = True
@@ -705,6 +715,14 @@ class Settings:
         # 卡片大小只有三档。手改过的配置文件里写了别的值，就当是中号。
         if ui.card_size not in ("small", "medium", "large"):
             ui.card_size = "medium"
+        if not isinstance(ui.hidden_sections, list):
+            ui.hidden_sections = []
+        hidden_sections: list[str] = []
+        for entry in ui.hidden_sections:
+            key = str(entry or "").strip()
+            if key in HOME_SECTION_KEYS and key not in hidden_sections:
+                hidden_sections.append(key)
+        ui.hidden_sections = hidden_sections
         ui.background_blur = self._clamp_range(ui.background_blur, 0, 40, 24)
         ui.background_dim = self._clamp_range(ui.background_dim, 0, 80, 30)
         for flag in ("remember_window_size", "glass", "accent_from_background",

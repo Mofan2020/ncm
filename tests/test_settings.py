@@ -233,3 +233,19 @@ def test_the_update_switches_are_read_as_booleans(isolated_home):
     settings.update_ui(update_include_prerelease="true", update_skip_ssl_verify="false")
     assert settings.ui.update_include_prerelease is True
     assert settings.ui.update_skip_ssl_verify is False
+
+
+def test_hidden_sections_are_normalized_and_persisted(isolated_home):
+    from src.config import settings as settings_module
+
+    settings = get_settings()
+    assert settings.ui.hidden_sections == []
+    settings.update_ui(hidden_sections=["youtube", "not-a-section", "bili", "youtube", 3])
+    assert settings.ui.hidden_sections == ["youtube", "bili"]
+
+    settings_module.Settings._instance = None
+    reloaded = get_settings()
+    assert reloaded.ui.hidden_sections == ["youtube", "bili"]
+
+    reloaded.update_ui(hidden_sections="youtube")
+    assert reloaded.ui.hidden_sections == []

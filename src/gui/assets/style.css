@@ -4718,3 +4718,33 @@ overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 body.apple-music-available .apple-music-only { display: inline-flex; }
 .song-actions { display: flex; align-items: center; gap: 6px; }
 .song-actions .btn { padding: 4px 6px; font-size: 13px; }
+
+/* 设置里的首页分区显示开关：两列排开，窄屏自动落成一列 */
+.section-toggle-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 2px 18px;
+    margin: 6px 0 4px;
+}
+@media (max-width: 560px) {
+    .section-toggle-grid { grid-template-columns: 1fr; }
+}
+
+/* YouTube 页：yt-dlp 更新条、直接链接下载、下载进度 */
+.yt-toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+    margin: 4px 0 12px;
+}
+.yt-toolbar .small { min-width: 0; }
+.yt-url-row { margin-top: 8px; }
+.yt-download-row {
+    margin: 10px 0 4px;
+    padding: 10px 12px;
+    border-radius: 12px;
+    background: var(--sunken);
+}
+.yt-download-row .btn { align-self: flex-start; }

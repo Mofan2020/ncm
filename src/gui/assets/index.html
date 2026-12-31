@@ -976,6 +976,30 @@
 
                 <p class="page-hint" data-i18n="youtube.subtitle"></p>
 
+                <div class="yt-toolbar">
+                    <span class="small muted" id="youtube-ytdlp-status"></span>
+                    <button id="btn-youtube-ytdlp-update" class="btn btn-sm btn-secondary"
+                            type="button" data-i18n="youtube.ytdlp_update"></button>
+                </div>
+
+                <div class="source-search inline-form yt-url-row">
+                    <div class="search-wrapper">
+                        <input type="search" id="youtube-url-input" autocomplete="off"
+                               spellcheck="false"
+                               data-i18n-placeholder="youtube.url_placeholder">
+                    </div>
+                    <button id="btn-youtube-url-download" class="btn btn-secondary" type="button"
+                            data-i18n="youtube.url_download"></button>
+                </div>
+                <div class="bili-download-row yt-download-row" id="youtube-download-row" hidden>
+                    <div class="bili-download-bar">
+                        <div class="bili-download-fill" id="youtube-download-fill"></div>
+                    </div>
+                    <div class="bili-download-meta" id="youtube-download-status"></div>
+                    <button id="btn-youtube-download-cancel" class="btn btn-sm btn-secondary"
+                            type="button" hidden data-i18n="youtube.cancel_download"></button>
+                </div>
+
                 <div id="youtube-seg-search">
                     <div class="source-search inline-form">
                         <div class="search-wrapper">
@@ -1006,55 +1030,6 @@
             </div>
         </section>
 
-        <!-- ============ YouTube 视频：只读评论，无点赞/评论入口 ============ -->
-        <div class="modal" id="youtube-player-modal" hidden>
-            <div class="modal-backdrop" data-close="youtube-player-modal"></div>
-            <div class="modal-box modal-box-lg glass" role="dialog" aria-modal="true">
-                <header class="modal-head">
-                    <h2 data-i18n="youtube.video_title"></h2>
-                    <button class="btn btn-icon" type="button" data-close="youtube-player-modal"
-                            data-icon="close" data-i18n-title="bili.close_player"
-                            aria-label="close"></button>
-                </header>
-                <div class="modal-body">
-                    <div class="bili-video-name" id="youtube-video-name"></div>
-                    <div class="bili-video-wrap">
-                        <video id="youtube-video" class="bili-video" controls
-                               playsinline preload="none"></video>
-                    </div>
-                    <div class="bili-player-bar">
-                        <span class="muted" id="youtube-player-status"></span>
-                        <select id="youtube-download-quality" class="btn btn-sm btn-secondary"
-                                data-i18n-title="youtube.download_quality"></select>
-                        <button id="btn-youtube-download" class="btn btn-sm btn-secondary"
-                                type="button" data-i18n="youtube.download"></button>
-                        <button id="btn-youtube-download-cancel" class="btn btn-sm btn-secondary"
-                                type="button" hidden data-i18n="youtube.cancel_download"></button>
-                        <button id="btn-youtube-video-favorite" class="btn btn-sm btn-secondary"
-                                type="button"></button>
-                    </div>
-                    <div class="bili-download-row" id="youtube-download-row" hidden>
-                        <div class="bili-download-bar">
-                            <div class="bili-download-fill" id="youtube-download-fill"></div>
-                        </div>
-                        <div class="bili-download-meta" id="youtube-download-status"></div>
-                    </div>
-                    <div class="bili-detail">
-                        <div class="bili-detail-stats" id="youtube-player-meta"></div>
-                        <p class="page-hint" data-i18n="youtube.read_only_note"></p>
-                        <div class="bili-section">
-                            <div class="bili-section-title" data-i18n="youtube.comments"></div>
-                            <div class="bili-comment-list" id="youtube-comments"></div>
-                            <div class="page-state" id="youtube-comments-state"></div>
-                            <button class="btn btn-sm btn-block" id="btn-youtube-comments-more"
-                                    type="button" hidden data-i18n="youtube.comments_load_more"></button>
-                        </div>
-                    </div>
-                </div>
-            </div>
-        </div>
-
-        <!-- ========================= jjwxc view ========================= -->
         <!-- ========================= AO3 ========================= -->
         <section class="view" id="view-ao3">
             <div class="bili-page">
@@ -2026,6 +2001,22 @@
                         <option value="large" data-i18n="settings.card_size_large"></option>
                     </select>
                 </label>
+
+                <div class="group">
+                    <h3 class="group-title" data-i18n="settings.home_sections"></h3>
+                    <p class="small muted" data-i18n="settings.home_sections_hint"></p>
+                    <div class="section-toggle-grid" id="home-section-toggles">
+                        <label class="option checkbox"><input type="checkbox" id="home-section-netease" data-home-section="netease" checked><span data-i18n="home.entry_netease"></span></label>
+                        <label class="option checkbox"><input type="checkbox" id="home-section-local-video" data-home-section="local-video" checked><span data-i18n="home.entry_local_video"></span></label>
+                        <label class="option checkbox"><input type="checkbox" id="home-section-bili" data-home-section="bili" checked><span data-i18n="home.entry_bili"></span></label>
+                        <label class="option checkbox"><input type="checkbox" id="home-section-pixiv" data-home-section="pixiv" checked><span data-i18n="pixiv.title"></span></label>
+                        <label class="option checkbox"><input type="checkbox" id="home-section-youtube" data-home-section="youtube" checked><span data-i18n="youtube.title"></span></label>
+                        <label class="option checkbox"><input type="checkbox" id="home-section-ao3" data-home-section="ao3" checked><span data-i18n="ao3.title"></span></label>
+                        <label class="option checkbox"><input type="checkbox" id="home-section-jjwxc" data-home-section="jjwxc" checked><span data-i18n="jjwxc.title"></span></label>
+                        <label class="option checkbox"><input type="checkbox" id="home-section-search" data-home-section="search" checked><span data-i18n="home.entry_search"></span></label>
+                        <label class="option checkbox"><input type="checkbox" id="home-section-xueyuan" data-home-section="xueyuan" checked><span data-i18n="xueyuan.title"></span></label>
+                    </div>
+                </div>
 
                 <div class="group">
                     <h3 class="group-title" data-i18n="settings.appearance"></h3>

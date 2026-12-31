@@ -23,8 +23,15 @@ from src.gui.youtube_bridge import YouTubeBridge
 
 
 @pytest.fixture(autouse=True)
-def _reset_youtube_rate_limiter():
-    """Every test starts with an empty shared window (no real requests)."""
+def _reset_youtube_rate_limiter(tmp_path, monkeypatch):
+    """Every test starts with an empty shared window (no real requests).
+
+    Also points the managed yt-dlp directory at a temp folder so a copy the
+    user updated on their machine can never change the test path.
+    """
+    from src.core import ytdlp_runtime
+
+    monkeypatch.setattr(ytdlp_runtime, "_tools_dir", lambda: tmp_path / "ytdlp-tools")
     youtube_module._RATE_LIMITER.reset()
     yield
     youtube_module._RATE_LIMITER.reset()
@@ -565,6 +572,133 @@ def test_bridge_favorites_export_and_import_round_trip(tmp_path):
     assert second.import_json({})["success"] is False
 
 
+def test_youtube_download_accepts_a_pasted_link(monkeypatch, tmp_path):
+    import yt_dlp
+
+    from src.core.youtube_download import YouTubeDownloader
+    from src.core.ytdlp_runtime import YtDlpRuntime
+
+    out = tmp_path / "out.mp4"
+    out.write_bytes(b"x")
+    _FakeYDL.result_path = str(out)
+    _FakeYDL.last_url = ""
+    monkeypatch.setattr(yt_dlp, "YoutubeDL", _FakeYDL)
+
+    link = "https://youtu.be/dQw4w9WgXcQ?t=42"
+    result = YouTubeDownloader(tmp_path, runtime=YtDlpRuntime(tmp_path / "tools")).download(
+        "", url=link)
+
+    assert result["success"] is True
+    assert _FakeYDL.last_url == link
+    assert result["path"] == str(out)
+
+
+def test_youtube_download_rejects_text_that_is_not_a_link(tmp_path):
+    from src.core.youtube_download import YouTubeDownloader
+    from src.core.ytdlp_runtime import YtDlpRuntime
+
+    result = YouTubeDownloader(tmp_path, runtime=YtDlpRuntime(tmp_path / "tools")).download(
+        "not a video link")
+    assert result["success"] is False
+    assert "链接" in result["message"]
+
+
+def test_youtube_download_prefers_the_managed_cli(monkeypatch, tmp_path):
+    from src.core import youtube_download
+    from src.core.youtube_download import YouTubeDownloader
+    from src.core.ytdlp_runtime import YtDlpRuntime
+
+    runtime = YtDlpRuntime(tmp_path / "tools")
+    monkeypatch.setattr(runtime, "resolve", lambda: "/opt/fake/yt-dlp")
+    out = tmp_path / "out.mp4"
+    out.write_bytes(b"x")
+    seen_args: list[list[str]] = []
+
+    class FakeProcess:
+        def __init__(self, lines):
+            self.stdout = iter(lines)
+            self.returncode = 0
+
+        def poll(self):
+            return None
+
+        def wait(self, timeout=None):
+            self.returncode = 0
+            return 0
+
+        def terminate(self):
+            self.returncode = -15
+
+        def kill(self):
+            self.returncode = -9
+
+    def fake_start(args):
+        seen_args.append(list(args))
+        return FakeProcess([
+            "skyctitle:Real title\n",
+            "skycprog|downloading|50|100|NA|/tmp/out.mp4.part\n",
+            "skycprog|finished|100|100|100|/tmp/out.mp4\n",
+            f"skycfile:{out}\n",
+        ])
+
+    monkeypatch.setattr(youtube_download, "_start_process", fake_start)
+    events: list[dict[str, Any]] = []
+    result = YouTubeDownloader(tmp_path, runtime=runtime).download(
+        "", url="https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+        on_progress=events.append)
+
+    assert result["success"] is True
+    assert result["path"] == str(out)
+    assert seen_args
+    args = seen_args[0]
+    assert args[0] == "/opt/fake/yt-dlp"
+    assert "--no-simulate" in args
+    assert "--print" in args and any("skycfile:" in item for item in args)
+    assert args[-1] == "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
+    kinds = [event["status"] for event in events]
+    assert "downloading" in kinds and "merging" in kinds and kinds[-1] == "completed"
+    assert any(event.get("title") == "Real title" for event in events)
+
+
+def test_managed_cli_cancel_terminates_the_process(monkeypatch, tmp_path):
+    import threading
+
+    from src.core import youtube_download
+    from src.core.youtube_download import YouTubeDownloader
+    from src.core.ytdlp_runtime import YtDlpRuntime
+
+    runtime = YtDlpRuntime(tmp_path / "tools")
+    monkeypatch.setattr(runtime, "resolve", lambda: "/opt/fake/yt-dlp")
+    state = {"terminated": 0}
+
+    class FakeProcess:
+        def __init__(self):
+            self.stdout = iter(["skycprog|downloading|1|100|NA|/tmp/a.mp4.part\n"])
+            self.returncode = None
+
+        def poll(self):
+            return None
+
+        def wait(self, timeout=None):
+            self.returncode = 0
+            return 0
+
+        def terminate(self):
+            state["terminated"] += 1
+            self.returncode = -15
+
+        def kill(self):
+            self.returncode = -9
+
+    monkeypatch.setattr(youtube_download, "_start_process", lambda args: FakeProcess())
+    cancel = threading.Event()
+    cancel.set()
+    result = YouTubeDownloader(tmp_path, runtime=runtime).download(
+        "dQw4w9WgXcQ", cancel=cancel)
+    assert result["success"] is False and result["cancelled"] is True
+    assert state["terminated"] == 1
+
+
 # ------------------------------------------------------------------- bridge
 
 
@@ -619,6 +753,7 @@ class _FakeYDL:
     """Stands in for ``yt_dlp.YoutubeDL``: feeds hooks then returns an info dict."""
 
     last_options: dict[str, Any] = {}
+    last_url = ""
     result_path = ""
 
     def __init__(self, options: dict[str, Any]) -> None:
@@ -632,6 +767,7 @@ class _FakeYDL:
         return False
 
     def extract_info(self, url, download=True):
+        _FakeYDL.last_url = url
         for hook in self.options.get("progress_hooks") or []:
             hook({"status": "downloading", "downloaded_bytes": 40, "total_bytes": 100,
                   "filename": "part.webm",
@@ -736,3 +872,58 @@ def test_bridge_download_emits_progress_and_refuses_a_second_job(monkeypatch, tm
     busy = bridge.download("dQw4w9WgXcQ", download_dir=str(tmp_path))
     assert busy["success"] is False and busy.get("busy") is True
     bridge._download_cancel = None
+
+
+def test_bridge_reports_and_updates_managed_ytdlp(tmp_path):
+    class FakeRuntime:
+        def __init__(self):
+            self.verify = None
+            self.events = []
+
+        def status(self):
+            return {
+                "bundled_version": "2026.12.12",
+                "managed_version": "2026.12.30",
+                "version": "2026.12.30",
+                "active": "managed",
+                "managed_path": "/tmp/yt-dlp",
+                "updated_at": "2026-12-31T10:00:00+0800",
+            }
+
+        def update(self, *, on_progress=None, verify=True):
+            self.verify = verify
+            if on_progress:
+                on_progress({"status": "checking"})
+                self.events.append("checking")
+            return {"success": True, "up_to_date": False, "version": "2026.12.30"}
+
+    runtime = FakeRuntime()
+    bridge = YouTubeBridge(store=YouTubeStore(tmp_path / "youtube.json"), runtime=runtime)
+    status = bridge.ytdlp_status()
+    assert status["success"] is True
+    assert status["active"] == "managed"
+    assert status["version"] == "2026.12.30"
+    updates: list[dict[str, Any]] = []
+    result = bridge.update_ytdlp(progress=updates.append, verify=False)
+    assert result["success"] is True
+    assert runtime.verify is False
+    assert updates[0]["status"] == "checking"
+
+
+def test_bridge_download_accepts_a_pasted_link(monkeypatch, tmp_path):
+    class _FakeDownloader:
+        def __init__(self, directory):
+            self.directory = directory
+
+        def download(self, video_id, **kwargs):
+            return {"success": True, "video_id": video_id, "url": kwargs.get("url")}
+
+    monkeypatch.setattr("src.gui.youtube_bridge.YouTubeDownloader", _FakeDownloader)
+    bridge = YouTubeBridge(store=YouTubeStore(tmp_path / "youtube.json"))
+    result = bridge.download("", url="https://youtu.be/dQw4w9WgXcQ",
+                             download_dir=str(tmp_path))
+    assert result["success"] is True
+    assert result["video_id"] == ""
+    assert result["url"] == "https://youtu.be/dQw4w9WgXcQ"
+    missing = bridge.download("")
+    assert missing["success"] is False

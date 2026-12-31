@@ -316,6 +316,16 @@ def _run_self_test(report_path: str | None = None) -> int:
 
     checks.append(("downloader", MAX_CONCURRENT == 3, f"max_concurrent={MAX_CONCURRENT}"))
 
+    # 打包版要自带一份 yt-dlp：用户可以不升级应用，单独更新外面的可执行文件，
+    # 但没更新过的时候 YouTube 下载必须开箱可用。
+    try:
+        from yt_dlp import version as yt_version
+
+        bundled = str(getattr(yt_version, "__version__", "") or "")
+        checks.append(("yt-dlp bundled", bool(bundled), bundled or "missing version"))
+    except Exception as exc:  # pragma: no cover - defensive
+        checks.append(("yt-dlp bundled", False, f"{type(exc).__name__}: {exc}"))
+
     # 番剧规则用 lxml，那是原生扩展，PyInstaller 对它的收集不完全。
     # 这两个模块是在方法里懒导入的，所以导入 GuiBridge 并不会把它们带进来——
     # 打包版可能"文件都在却导不进来"，而界面上只会显示"模块不可用"。

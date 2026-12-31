@@ -1517,7 +1517,9 @@
     "eq_preset_custom": "自定义",
     "surround_level": "3D 环绕强度",
     "eq_reset": "恢复默认音效",
-    "sound_effects_hint": "均衡器与 3D 环绕在播放音乐时生效；改动会立刻试听，点保存后才写入设置。"
+    "sound_effects_hint": "均衡器与 3D 环绕在播放音乐时生效；改动会立刻试听，点保存后才写入设置。",
+    "home_sections": "首页分区",
+    "home_sections_hint": "取消勾选的卡片不会显示在首页。设置入口始终保留在右上角。"
   },
   "status": {
     "download_cancelled": "下载已取消",
@@ -1715,9 +1717,9 @@
     "title": "YouTube",
     "tab_search": "搜索",
     "tab_favorites": "本地收藏",
-    "subtitle": "不登录 · 只能看视频和评论 · 收藏保存在本机",
+    "subtitle": "搜索视频或粘贴链接，点击下载即可保存（yt-dlp）。这里不能播放、评论或点赞。",
     "search_placeholder": "搜索 YouTube 视频",
-    "read_only_note": "只读：不能评论、点赞或订阅；收藏只保存在本机",
+    "read_only_note": "只读：不能评论、点赞或订阅；收藏只保存在本机，可导出和导入",
     "load_more": "加载更多",
     "loading": "正在加载…",
     "search_empty": "输入关键词搜索视频",
@@ -1755,7 +1757,20 @@
     "download_merging": "正在合并音视频…",
     "download_done": "下载完成",
     "download_cancelled": "下载已取消",
-    "download_failed": "下载失败"
+    "download_failed": "下载失败",
+    "url_placeholder": "粘贴 YouTube 视频链接",
+    "url_download": "下载链接",
+    "url_required": "请先输入视频链接",
+    "download_busy": "已有下载正在进行",
+    "ytdlp_update": "更新 yt-dlp",
+    "ytdlp_checking": "正在检查 yt-dlp 更新…",
+    "ytdlp_downloading": "正在下载 yt-dlp… {progress}%",
+    "ytdlp_status_bundled": "yt-dlp {version}（内置）",
+    "ytdlp_status_managed": "yt-dlp {version}（独立更新）",
+    "ytdlp_status_unavailable": "yt-dlp 状态未知",
+    "ytdlp_up_to_date": "yt-dlp 已是最新版本 {version}",
+    "ytdlp_updated": "yt-dlp 已更新到 {version}",
+    "ytdlp_update_failed": "更新 yt-dlp 失败"
   },
   "ao3": {
     "title": "AO3",

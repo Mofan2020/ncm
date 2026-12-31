@@ -89,6 +89,9 @@ else:
 hiddenimports = [
     "webview",
     "qrcode",
+    # yt-dlp is imported lazily inside the YouTube downloader; keep the
+    # bundled copy in the package even if static analysis starts missing it.
+    "yt_dlp",
     "qrcode.image.base",
     "yaml",
     # The Bilibili helper modules are loaded by name

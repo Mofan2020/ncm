@@ -1,10 +1,11 @@
-/* YouTube 页：搜索、看视频、读评论、本地收藏的导出导入。
+/* YouTube 页：搜索、粘贴链接下载、本地收藏的导出导入。
  *
- * YouTube 不登录。这里只做只读动作：搜索、播放、读评论；收藏写本机 JSON。
- * 没有点赞、评论输入、订阅这些按钮（后端也没有写接口）。
+ * YouTube 不登录，也不在应用里播放。搜索结果给出标题、封面、作者和时长，
+ * 点卡片或「下载」按钮就交给 yt-dlp 保存到下载目录；也可以把视频链接直接
+ * 粘到输入框里下载。yt-dlp 有一份内置的，用户还可以在页面顶部单独更新它，
+ * 不需要升级整个应用。
  *
- * 进入页面时不自动发请求：只有用户点「搜索」、打开视频、点「更多」才会
- * 问 YouTube。别在定时器或 enter() 里调用搜索，免得短时间里打一串请求。
+ * 进入页面时不自动搜索：只有用户点「搜索」或「加载更多」才会问 YouTube。
  */
 'use strict';
 
@@ -17,13 +18,11 @@ const youtubeState = {
     exhausted: true,
     error: '',
     favorites: [],
-    detail: null,
-    detailFavorite: false,
-    comments: [],
-    continuation: '',
-    commentsLoading: false,
-    qualities: [],
     downloading: false,
+    downloadTitle: '',
+    lastDownloadStatus: '',
+    ytdlpBusy: false,
+    ytdlpStatus: null,
     bound: false,
 };
 
@@ -48,7 +47,7 @@ function ytToast(type, message) {
 /** Prefer the translated error key the backend marks (e.g. rate limit). */
 function ytErrorMessage(result, fallbackKey) {
     if (result && result.error_key) return t(result.error_key);
-    return (result && result.error) || t(fallbackKey || 'error.unknown');
+    return (result && (result.error || result.message)) || t(fallbackKey || 'error.unknown');
 }
 
 function ytFmtCount(value) {
@@ -109,6 +108,19 @@ function ytFavoriteButton(item, onDone) {
     return button;
 }
 
+function ytDownloadButton(item) {
+    const button = document.createElement('button');
+    button.className = 'btn btn-sm btn-primary yt-download-btn';
+    button.type = 'button';
+    button.textContent = t('youtube.download');
+    button.disabled = !!youtubeState.downloading;
+    button.addEventListener('click', (event) => {
+        event.stopPropagation();
+        ytStartDownload(item);
+    });
+    return button;
+}
+
 function ytCard(item, options) {
     const opts = options || {};
     const wrap = document.createElement('div');
@@ -152,11 +164,12 @@ function ytCard(item, options) {
     }
     card.appendChild(sub);
     card.addEventListener('click', () => {
-        if (typeof opts.onOpen === 'function') opts.onOpen(item);
+        ytStartDownload(item);
     });
     wrap.appendChild(card);
     const actions = document.createElement('div');
-    actions.className = 'bili-card-actions';
+    actions.className = 'bili-card-actions yt-card-actions';
+    actions.appendChild(ytDownloadButton(item));
     actions.appendChild(ytFavoriteButton(item, opts.onFavoriteChanged));
     wrap.appendChild(actions);
     return wrap;
@@ -168,6 +181,104 @@ function ytShowSearchState(message) {
     box.textContent = message || '';
 }
 
+function ytRenderDownloadProgress(payload) {
+    const row = ytEl('youtube-download-row');
+    const fill = ytEl('youtube-download-fill');
+    const status = ytEl('youtube-download-status');
+    const cancel = ytEl('btn-youtube-download-cancel');
+    if (!row || !status) return;
+    const p = payload || {};
+    const kind = String(p.status || 'downloading');
+    const percent = Math.max(0, Math.min(100, Number(p.progress) || 0));
+    const title = String(p.title || youtubeState.downloadTitle || '').trim();
+    const label = title ? title.slice(0, 64) + ' · ' : '';
+    row.hidden = false;
+    if (fill) fill.style.width = percent + '%';
+    if (cancel) cancel.hidden = !(kind === 'downloading' || kind === 'merging');
+    if (kind === 'downloading') {
+        const stage = p.stage === 'video' ? t('youtube.download_stage_video') : '';
+        const bytes = p.total
+            ? ' · ' + ytFmtCount(p.downloaded) + ' / ' + ytFmtCount(p.total)
+            : '';
+        status.textContent = label + (stage ? stage + ' ' : '') + Math.round(percent) + '%' + bytes;
+    } else if (kind === 'merging') {
+        status.textContent = label + t('youtube.download_merging');
+    } else if (kind === 'completed') {
+        status.textContent = t('youtube.download_done');
+        ytToast('success', t('youtube.download_done'));
+    } else if (kind === 'cancelled') {
+        status.textContent = t('youtube.download_cancelled');
+    } else if (kind === 'failed') {
+        status.textContent = p.message || t('youtube.download_failed');
+        ytToast('error', p.message || t('youtube.download_failed'));
+    }
+}
+
+/** 下载一条搜索结果，或者用户粘贴的链接。 */
+async function ytStartDownload(item, urlOverride) {
+    const source = item || {};
+    const videoId = String(source.id || '').trim();
+    const link = String(urlOverride || source.url || '').trim();
+    const title = String(source.title || '').trim();
+    if (!videoId && !link) return;
+    const api = ytApi();
+    if (!api || typeof api.youtube_download !== 'function') {
+        ytToast('error', t('error.unknown'));
+        return;
+    }
+    if (youtubeState.downloading) {
+        ytToast('warning', t('youtube.download_busy'));
+        return;
+    }
+    youtubeState.downloading = true;
+    youtubeState.downloadTitle = title || link;
+    youtubeState.lastDownloadStatus = 'downloading';
+    ytRenderDownloadProgress({ status: 'downloading', progress: 0, title: youtubeState.downloadTitle });
+    let result = null;
+    try {
+        result = await api.youtube_download(videoId, 0, { title }, link);
+    } catch (err) {
+        result = { success: false, message: String(err && err.message || err) };
+    }
+    youtubeState.downloading = false;
+    if (!result || !result.success) {
+        const cancelled = !!(result && result.cancelled);
+        const status = cancelled ? 'cancelled' : 'failed';
+        if (youtubeState.lastDownloadStatus !== status) {
+            youtubeState.lastDownloadStatus = status;
+            if (cancelled) {
+                ytRenderDownloadProgress({ status: 'cancelled' });
+            } else {
+                ytRenderDownloadProgress({
+                    status: 'failed',
+                    message: (result && result.message) || t('youtube.download_failed'),
+                });
+            }
+        }
+    } else if (youtubeState.lastDownloadStatus !== 'completed') {
+        youtubeState.lastDownloadStatus = 'completed';
+        ytRenderDownloadProgress({ status: 'completed', progress: 100, title });
+    }
+}
+
+async function ytDownloadFromUrl() {
+    const input = ytEl('youtube-url-input');
+    const raw = input ? input.value.trim() : '';
+    if (!raw) {
+        ytToast('warning', t('youtube.url_required'));
+        return;
+    }
+    await ytStartDownload({ id: '', title: '', url: raw }, raw);
+}
+
+async function ytCancelDownload() {
+    const api = ytApi();
+    if (!api || typeof api.youtube_cancel_download !== 'function') return;
+    try {
+        await api.youtube_cancel_download('');
+    } catch (err) { /* the running call reports its own outcome */ }
+}
+
 function ytRenderSearch() {
     const grid = ytEl('youtube-results');
     const more = ytEl('btn-youtube-more');
@@ -175,7 +286,6 @@ function ytRenderSearch() {
     grid.innerHTML = '';
     youtubeState.items.forEach((item) => {
         grid.appendChild(ytCard(item, {
-            onOpen: ytOpenVideo,
             onFavoriteChanged: () => {},
         }));
     });
@@ -244,307 +354,6 @@ async function ytSearch(more) {
     }
 }
 
-function ytUpdateDetailFavoriteButton() {
-    const button = ytEl('btn-youtube-video-favorite');
-    if (!button || !youtubeState.detail) return;
-    button.textContent = youtubeState.detailFavorite
-        ? t('youtube.unfavorite') : t('youtube.favorite');
-}
-
-function ytRenderComments() {
-    const list = ytEl('youtube-comments');
-    const more = ytEl('btn-youtube-comments-more');
-    if (!list) return;
-    list.innerHTML = '';
-    youtubeState.comments.forEach((comment) => {
-        const row = document.createElement('div');
-        row.className = 'yt-comment';
-        const head = document.createElement('div');
-        head.className = 'yt-comment-head';
-        const author = document.createElement('span');
-        author.className = 'yt-comment-author';
-        author.textContent = comment.author || '';
-        head.appendChild(author);
-        if (comment.is_creator) {
-            const badge = document.createElement('span');
-            badge.className = 'yt-comment-badge';
-            badge.textContent = t('youtube.creator_badge');
-            head.appendChild(badge);
-        }
-        if (comment.published) {
-            const when = document.createElement('span');
-            when.className = 'yt-comment-time';
-            when.textContent = comment.published;
-            head.appendChild(when);
-        }
-        row.appendChild(head);
-        const body = document.createElement('div');
-        body.className = 'yt-comment-text';
-        body.textContent = comment.text || '';
-        row.appendChild(body);
-        const foot = document.createElement('div');
-        foot.className = 'yt-comment-foot';
-        const likes = document.createElement('span');
-        likes.textContent = t('youtube.likes', { count: comment.likes || '0' });
-        foot.appendChild(likes);
-        if (comment.replies && comment.replies !== '0') {
-            const replies = document.createElement('span');
-            replies.textContent = t('youtube.replies', { count: comment.replies });
-            foot.appendChild(replies);
-        }
-        row.appendChild(foot);
-        list.appendChild(row);
-    });
-    if (more) {
-        more.hidden = youtubeState.commentsLoading
-            || !youtubeState.continuation || !youtubeState.detail;
-        more.textContent = youtubeState.commentsLoading
-            ? t('youtube.loading') : t('youtube.comments_load_more');
-        more.disabled = youtubeState.commentsLoading;
-    }
-    const stateBox = ytEl('youtube-comments-state');
-    if (stateBox) {
-        if (youtubeState.commentsError) stateBox.textContent = youtubeState.commentsError;
-        else if (!youtubeState.commentsLoading && youtubeState.detail
-                 && !youtubeState.comments.length && !youtubeState.continuation
-                 && youtubeState.commentsLoaded) {
-            stateBox.textContent = t('youtube.comments_empty');
-        } else if (youtubeState.commentsLoading && !youtubeState.comments.length) {
-            stateBox.textContent = t('youtube.loading');
-        } else {
-            stateBox.textContent = '';
-        }
-    }
-}
-
-async function ytLoadComments(more) {
-    if (!youtubeState.detail || youtubeState.commentsLoading) return;
-    const api = ytApi();
-    if (!api || typeof api.youtube_comments !== 'function') return;
-    if (more && !youtubeState.continuation) return;
-    youtubeState.commentsLoading = true;
-    youtubeState.commentsError = '';
-    ytRenderComments();
-    try {
-        const result = await api.youtube_comments(
-            youtubeState.detail.id, more ? youtubeState.continuation : '');
-        if (!result || !result.success) {
-            youtubeState.commentsError = ytErrorMessage(
-                result, 'youtube.comments_failed');
-            youtubeState.commentsLoading = false;
-            youtubeState.commentsLoaded = true;
-            ytRenderComments();
-            return;
-        }
-        const incoming = result.comments || [];
-        youtubeState.comments = more ? youtubeState.comments.concat(incoming) : incoming;
-        youtubeState.continuation = result.continuation || '';
-        youtubeState.commentsLoaded = true;
-        youtubeState.commentsLoading = false;
-        ytRenderComments();
-    } catch (err) {
-        youtubeState.commentsError = t('youtube.comments_failed');
-        youtubeState.commentsLoaded = true;
-        youtubeState.commentsLoading = false;
-        ytRenderComments();
-    }
-}
-
-/** Stop the player and forget the open video. */
-function ytClosePlayer() {
-    youtubeState.detailRequest = (youtubeState.detailRequest || 0) + 1;
-    const video = ytEl('youtube-video');
-    if (video) {
-        try { video.pause(); } catch (err) { /* not playing */ }
-        video.removeAttribute('src');
-        try { video.load(); } catch (err) { /* test DOM */ }
-    }
-    youtubeState.detail = null;
-    youtubeState.comments = [];
-    youtubeState.continuation = '';
-    youtubeState.commentsError = '';
-    youtubeState.commentsLoaded = false;
-    if (typeof closeModal === 'function') closeModal('youtube-player-modal');
-}
-
-/* --------------------------------------------------------- download (yt-dlp) */
-
-/** Fill the quality dropdown: "best" first, then every height YouTube offers. */
-function ytRenderDownloadQuality(qualities) {
-    const select = ytEl('youtube-download-quality');
-    if (!select) return;
-    select.innerHTML = '';
-    const best = document.createElement('option');
-    best.value = '0';
-    best.textContent = t('youtube.download_best');
-    select.appendChild(best);
-    (qualities || []).forEach((entry) => {
-        const height = parseInt(entry && entry.height, 10) || 0;
-        if (!height) return;
-        const option = document.createElement('option');
-        option.value = String(height);
-        option.textContent = (entry.label || (height + 'p'));
-        select.appendChild(option);
-    });
-    select.value = '0';
-}
-
-/** Show one progress event (or the local "starting" state) in the modal. */
-function ytRenderDownloadProgress(payload) {
-    const row = ytEl('youtube-download-row');
-    const fill = ytEl('youtube-download-fill');
-    const status = ytEl('youtube-download-status');
-    const cancel = ytEl('btn-youtube-download-cancel');
-    if (!row || !status) return;
-    const p = payload || {};
-    const kind = String(p.status || 'downloading');
-    const percent = Math.max(0, Math.min(100, Number(p.progress) || 0));
-    row.hidden = false;
-    if (fill) fill.style.width = percent + '%';
-    if (cancel) cancel.hidden = !(kind === 'downloading' || kind === 'merging');
-    if (kind === 'downloading') {
-        const stage = p.stage === 'video' ? t('youtube.download_stage_video') : '';
-        const bytes = p.total
-            ? ' · ' + ytFmtCount(p.downloaded) + ' / ' + ytFmtCount(p.total)
-            : '';
-        status.textContent = (stage ? stage + ' ' : '') + Math.round(percent) + '%' + bytes;
-    } else if (kind === 'merging') {
-        status.textContent = t('youtube.download_merging');
-    } else if (kind === 'completed') {
-        status.textContent = t('youtube.download_done');
-        ytToast('success', t('youtube.download_done'));
-    } else if (kind === 'cancelled') {
-        status.textContent = t('youtube.download_cancelled');
-    } else if (kind === 'failed') {
-        status.textContent = p.message || t('youtube.download_failed');
-        ytToast('error', p.message || t('youtube.download_failed'));
-    }
-}
-
-async function ytStartDownload() {
-    const detail = youtubeState.detail;
-    const api = ytApi();
-    if (!detail || !detail.id) return;
-    if (!api || typeof api.youtube_download !== 'function') {
-        ytToast('error', t('error.unknown'));
-        return;
-    }
-    if (youtubeState.downloading) return;
-    const select = ytEl('youtube-download-quality');
-    const quality = select ? (parseInt(select.value, 10) || 0) : 0;
-    youtubeState.downloading = true;
-    ytRenderDownloadProgress({ status: 'downloading', progress: 0 });
-    let result = null;
-    try {
-        result = await api.youtube_download(detail.id, quality, {
-            title: detail.title || '',
-        });
-    } catch (err) {
-        result = { success: false, message: String(err && err.message || err) };
-    }
-    youtubeState.downloading = false;
-    if (!result || !result.success) {
-        if (result && result.cancelled) {
-            ytRenderDownloadProgress({ status: 'cancelled' });
-        } else {
-            ytRenderDownloadProgress({
-                status: 'failed',
-                message: (result && result.message) || t('youtube.download_failed'),
-            });
-        }
-    }
-}
-
-async function ytCancelDownload() {
-    const api = ytApi();
-    if (!api || typeof api.youtube_cancel_download !== 'function') return;
-    try {
-        await api.youtube_cancel_download('');
-    } catch (err) { /* the running call reports its own outcome */ }
-}
-
-function ytRenderPlayerMeta(video, item) {
-    const name = ytEl('youtube-video-name');
-    const meta = ytEl('youtube-player-meta');
-    if (name) name.textContent = video.title || item.title || '';
-    if (!meta) return;
-    meta.textContent = '';
-    const author = document.createElement('span');
-    author.textContent = video.author || item.author || '';
-    meta.appendChild(author);
-    const duration = Number(video.duration || item.duration) || 0;
-    if (duration) {
-        const length = document.createElement('span');
-        length.textContent = ytFmtTime(duration);
-        meta.appendChild(length);
-    }
-    if (video.views) {
-        const views = document.createElement('span');
-        views.textContent = t('youtube.views', { count: ytFmtCount(video.views) });
-        meta.appendChild(views);
-    }
-}
-
-async function ytOpenVideo(item) {
-    if (!item || !item.id) return;
-    const api = ytApi();
-    if (!api || typeof api.youtube_video !== 'function') {
-        ytToast('error', t('error.unknown'));
-        return;
-    }
-    youtubeState.detail = ytMeta(item);
-    youtubeState.detailFavorite = !!item.favorite;
-    youtubeState.detailRequest = (youtubeState.detailRequest || 0) + 1;
-    const requestId = youtubeState.detailRequest;
-    youtubeState.comments = [];
-    youtubeState.continuation = '';
-    youtubeState.commentsError = '';
-    youtubeState.commentsLoaded = false;
-    youtubeState.commentsLoading = false;
-    const status = ytEl('youtube-player-status');
-    const meta = ytEl('youtube-player-meta');
-    if (status) status.textContent = t('youtube.loading');
-    if (meta) meta.textContent = '';
-    ytRenderComments();
-    ytUpdateDetailFavoriteButton();
-    if (typeof openModal === 'function') openModal('youtube-player-modal');
-    let result;
-    try {
-        result = await api.youtube_video(item.id);
-    } catch (err) {
-        if (requestId !== youtubeState.detailRequest) return;
-        if (status) status.textContent = t('youtube.play_failed');
-        return;
-    }
-    // Esc/tab switch/another card may have closed or replaced this request.
-    if (requestId !== youtubeState.detailRequest) return;
-    if (!result || !result.success) {
-        if (status) status.textContent = ytErrorMessage(result, 'youtube.play_failed');
-        return;
-    }
-    const video = result.video || {};
-    const stream = result.stream || {};
-    youtubeState.detail = Object.assign({}, youtubeState.detail, video);
-    youtubeState.detailFavorite = !!video.favorite;
-    youtubeState.qualities = Array.isArray(result.qualities) ? result.qualities : [];
-    ytRenderDownloadQuality(youtubeState.qualities);
-    const downloadRow = ytEl('youtube-download-row');
-    if (downloadRow) downloadRow.hidden = true;
-    ytRenderPlayerMeta(youtubeState.detail, item);
-    ytUpdateDetailFavoriteButton();
-    const videoEl = ytEl('youtube-video');
-    if (stream.available && stream.url && videoEl) {
-        videoEl.src = stream.url;
-        try { videoEl.load(); } catch (err) { /* test DOM */ }
-        if (status) status.textContent = '';
-        const started = videoEl.play();
-        if (started && typeof started.catch === 'function') started.catch(() => {});
-    } else if (status) {
-        status.textContent = t('youtube.no_stream');
-    }
-    ytLoadComments(false);
-}
-
 function ytRenderFavorites() {
     const grid = ytEl('youtube-favorites');
     const box = ytEl('youtube-favorites-state');
@@ -552,7 +361,6 @@ function ytRenderFavorites() {
     grid.innerHTML = '';
     youtubeState.favorites.forEach((item) => {
         grid.appendChild(ytCard(item, {
-            onOpen: ytOpenVideo,
             onFavoriteChanged: () => ytLoadFavorites(),
         }));
     });
@@ -575,6 +383,72 @@ async function ytLoadFavorites() {
         youtubeState.favorites = [];
     }
     ytRenderFavorites();
+}
+
+/* ---------------------------------------------------------------- yt-dlp */
+
+function ytRenderYtdlpStatus(status) {
+    const box = ytEl('youtube-ytdlp-status');
+    if (!box) return;
+    const data = status || {};
+    const version = String(data.version || data.bundled_version || '').trim();
+    const active = data.active === 'managed' ? 'managed' : 'bundled';
+    if (!version) {
+        box.textContent = t('youtube.ytdlp_status_unavailable');
+        return;
+    }
+    box.textContent = t(active === 'managed'
+        ? 'youtube.ytdlp_status_managed' : 'youtube.ytdlp_status_bundled', { version });
+}
+
+async function ytLoadYtdlpStatus() {
+    const api = ytApi();
+    if (!api || typeof api.youtube_ytdlp_status !== 'function') return;
+    try {
+        const result = await api.youtube_ytdlp_status();
+        if (result && result.success !== false) {
+            youtubeState.ytdlpStatus = result;
+            ytRenderYtdlpStatus(result);
+        }
+    } catch (err) {
+        const box = ytEl('youtube-ytdlp-status');
+        if (box) box.textContent = t('youtube.ytdlp_status_unavailable');
+    }
+}
+
+async function ytUpdateYtdlp() {
+    const api = ytApi();
+    const button = ytEl('btn-youtube-ytdlp-update');
+    if (!api || typeof api.youtube_ytdlp_update !== 'function' || youtubeState.ytdlpBusy) {
+        return;
+    }
+    youtubeState.ytdlpBusy = true;
+    if (button) button.disabled = true;
+    const box = ytEl('youtube-ytdlp-status');
+    if (box) box.textContent = t('youtube.ytdlp_checking');
+    let result = null;
+    try {
+        result = await api.youtube_ytdlp_update();
+    } catch (err) {
+        result = { success: false, error: String(err && err.message || err) };
+    }
+    youtubeState.ytdlpBusy = false;
+    if (button) button.disabled = false;
+    if (result && result.success) {
+        if (result.up_to_date) {
+            ytToast('success', t('youtube.ytdlp_up_to_date', {
+                version: result.version || '',
+            }));
+        } else {
+            ytToast('success', t('youtube.ytdlp_updated', {
+                version: result.version || '',
+            }));
+        }
+        await ytLoadYtdlpStatus();
+    } else {
+        ytToast('error', ytErrorMessage(result, 'youtube.ytdlp_update_failed'));
+        await ytLoadYtdlpStatus();
+    }
 }
 
 function ytSetTab(tab) {
@@ -619,33 +493,21 @@ const YouTubeUI = {
         }
         const more = ytEl('btn-youtube-more');
         if (more) more.addEventListener('click', () => ytSearch(true));
-        const commentsMore = ytEl('btn-youtube-comments-more');
-        if (commentsMore) {
-            commentsMore.addEventListener('click', () => ytLoadComments(true));
-        }
-        const downloadButton = ytEl('btn-youtube-download');
-        if (downloadButton) downloadButton.addEventListener('click', () => ytStartDownload());
-        const downloadCancel = ytEl('btn-youtube-download-cancel');
-        if (downloadCancel) downloadCancel.addEventListener('click', () => ytCancelDownload());
-        const favButton = ytEl('btn-youtube-video-favorite');
-        if (favButton) {
-            favButton.addEventListener('click', async () => {
-                if (!youtubeState.detail) return;
-                const next = !youtubeState.detailFavorite;
-                const result = await ytSetFavorite(
-                    youtubeState.detail.id, next, ytMeta(youtubeState.detail));
-                if (!result || !result.success) {
-                    ytToast('error', ytErrorMessage(result, 'youtube.favorite_failed'));
-                    return;
+        const urlDownload = ytEl('btn-youtube-url-download');
+        if (urlDownload) urlDownload.addEventListener('click', () => ytDownloadFromUrl());
+        const urlInput = ytEl('youtube-url-input');
+        if (urlInput) {
+            urlInput.addEventListener('keydown', (event) => {
+                if (event.key === 'Enter') {
+                    event.preventDefault();
+                    ytDownloadFromUrl();
                 }
-                youtubeState.detailFavorite = !!result.favorite;
-                youtubeState.detail.favorite = youtubeState.detailFavorite;
-                ytUpdateDetailFavoriteButton();
-                ytToast('success', youtubeState.detailFavorite
-                    ? t('youtube.favorite_saved') : t('youtube.favorite_removed'));
-                ytLoadFavorites();
             });
         }
+        const downloadCancel = ytEl('btn-youtube-download-cancel');
+        if (downloadCancel) downloadCancel.addEventListener('click', () => ytCancelDownload());
+        const ytdlpUpdate = ytEl('btn-youtube-ytdlp-update');
+        if (ytdlpUpdate) ytdlpUpdate.addEventListener('click', () => ytUpdateYtdlp());
         const exportButton = ytEl('btn-youtube-export');
         if (exportButton) {
             exportButton.addEventListener('click', async () => {
@@ -685,30 +547,40 @@ const YouTubeUI = {
                 }
             });
         }
-        document.querySelectorAll('[data-close="youtube-player-modal"]').forEach((el) => {
-            el.addEventListener('click', () => ytClosePlayer());
-        });
-        document.addEventListener('keydown', (event) => {
-            if (event.key !== 'Escape') return;
-            // The app-wide Esc handler may hide the modal before this runs,
-            // so don't gate on visibility: stop whenever a video is open.
-            if (youtubeState.detail) ytClosePlayer();
-        }, true);
         ytSetTab('search');
         ytRenderSearch();
+        ytLoadYtdlpStatus();
     },
     enter() {
         // 只刷新本地内容，绝不在这里自动搜 YouTube。
         if (youtubeState.tab === 'favorites') ytLoadFavorites();
         if (youtubeState.tab === 'search') ytRenderSearch();
+        ytLoadYtdlpStatus();
     },
     /** 后端推来的下载进度；app.js 的 onYoutubeDownloadProgress 转到这里。 */
     onDownloadProgress(payload) {
         if (!payload) return;
+        youtubeState.lastDownloadStatus = String(payload.status || '');
+        if (payload.title) youtubeState.downloadTitle = String(payload.title);
         ytRenderDownloadProgress(payload);
         if (payload.status === 'completed' || payload.status === 'failed'
             || payload.status === 'cancelled') {
             youtubeState.downloading = false;
+        }
+    },
+    /** 后端推来的独立 yt-dlp 更新进度。 */
+    onYtdlpProgress(payload) {
+        if (!payload) return;
+        const box = ytEl('youtube-ytdlp-status');
+        if (!box) return;
+        const status = String(payload.status || '');
+        const percent = Math.max(0, Math.min(100, Number(payload.progress) || 0));
+        if (status === 'checking') {
+            box.textContent = t('youtube.ytdlp_checking');
+        } else if (status === 'downloading') {
+            box.textContent = t('youtube.ytdlp_downloading', { progress: Math.round(percent) });
+        } else if (status === 'failed' && payload.error) {
+            box.textContent = String(payload.error);
         }
     },
 };

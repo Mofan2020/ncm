@@ -154,6 +154,11 @@ const sandbox = {
     // The card size is drawn on <body>; the check is about the values the
     // form ends up with, so the drawing is only recorded.
     applyCardSize: stub('applyCardSize'),
+    // The home-section checklist is checked by check-home-sections.mjs;
+    // here the form only has to fill itself without touching it.
+    applyHiddenSectionsToForm: stub('applyHiddenSectionsToForm'),
+    applyHomeSectionVisibility: stub('applyHomeSectionVisibility'),
+    readHiddenSectionsFromForm: () => [],
     player: { lyricsScrollIdleSeconds: 4 },
 };
 

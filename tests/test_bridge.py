@@ -31,6 +31,20 @@ def test_update_settings_rejects_unknown_category(bridge):
     assert bridge.update_settings("nonsense", {})["success"] is False
 
 
+def test_hidden_home_sections_travel_through_the_bridge(bridge):
+    """Setting the checkboxes must survive get_settings/update_settings."""
+    assert bridge.get_settings()["ui"]["hidden_sections"] == []
+    result = bridge.update_settings("ui", {
+        "hidden_sections": ["youtube", "bili", "nonsense", "youtube"],
+    })
+    assert result["success"] is True
+    assert result["settings"]["ui"]["hidden_sections"] == ["youtube", "bili"]
+    assert bridge.get_settings()["ui"]["hidden_sections"] == ["youtube", "bili"]
+    cleared = bridge.update_settings("ui", {"hidden_sections": []})
+    assert cleared["success"] is True
+    assert bridge.get_settings()["ui"]["hidden_sections"] == []
+
+
 def test_remembering_the_login_is_on_by_default(bridge):
     """The app has to come back with the account still signed in.
 

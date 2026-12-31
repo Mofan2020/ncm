@@ -1517,7 +1517,9 @@
     "eq_preset_custom": "Custom",
     "surround_level": "3D surround level",
     "eq_reset": "Reset sound effects",
-    "sound_effects_hint": "The equalizer and 3D surround apply to music playback. Changes preview immediately; press Save to keep them."
+    "sound_effects_hint": "The equalizer and 3D surround apply to music playback. Changes preview immediately; press Save to keep them.",
+    "home_sections": "Home sections",
+    "home_sections_hint": "Unchecked cards are hidden from the home page. Settings stays available from the top-right button."
   },
   "status": {
     "download_cancelled": "Download cancelled",
@@ -1715,9 +1717,9 @@
     "title": "YouTube",
     "tab_search": "Search",
     "tab_favorites": "Local favorites",
-    "subtitle": "No account · watch videos and read comments · favorites stay on this machine",
+    "subtitle": "Search videos or paste a link, then click download to save with yt-dlp. No playback, comments, or likes here.",
     "search_placeholder": "Search YouTube videos",
-    "read_only_note": "Read-only: no comments, likes or subscriptions; favorites are stored locally",
+    "read_only_note": "Read-only: no comments, likes or subscriptions; favorites stay local and can be exported or imported",
     "load_more": "Load more",
     "loading": "Loading…",
     "search_empty": "Enter a keyword to search videos",
@@ -1755,7 +1757,20 @@
     "download_merging": "Merging audio and video…",
     "download_done": "Download finished",
     "download_cancelled": "Download cancelled",
-    "download_failed": "Download failed"
+    "download_failed": "Download failed",
+    "url_placeholder": "Paste a YouTube video link",
+    "url_download": "Download link",
+    "url_required": "Enter a video link first",
+    "download_busy": "Another download is already running",
+    "ytdlp_update": "Update yt-dlp",
+    "ytdlp_checking": "Checking for yt-dlp updates…",
+    "ytdlp_downloading": "Downloading yt-dlp… {progress}%",
+    "ytdlp_status_bundled": "yt-dlp {version} (bundled)",
+    "ytdlp_status_managed": "yt-dlp {version} (updated separately)",
+    "ytdlp_status_unavailable": "yt-dlp status unavailable",
+    "ytdlp_up_to_date": "yt-dlp is already up to date ({version})",
+    "ytdlp_updated": "yt-dlp updated to {version}",
+    "ytdlp_update_failed": "Could not update yt-dlp"
   },
   "ao3": {
     "title": "AO3",
