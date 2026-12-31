@@ -4615,3 +4615,10 @@ Bangumi 的规则源在客户端里显示「规则不能用：{detail}」（`ban
 - 下载路径：存在有效的独立 yt-dlp 时走 CLI（`--no-simulate`、`--print before_dl:skyctitle:` / `after_move:skycfile:`、自定义 `--progress-template` 的 `skycprog|` 行、`--newline`），用后台线程读输出并按 `cancel` 终止进程；否则走内置 `yt_dlp` 模块。两条路径都优先 H.264 + AAC 合并 mp4，没有 ffmpeg 时退回单文件格式。
 - 桥接与界面：`YouTubeBridge` 新增 `ytdlp_status()` / `update_ytdlp()`，`GuiBridge` 暴露 `youtube_ytdlp_status` / `youtube_ytdlp_update`，更新进度经 `onYoutubeYtdlpProgress` 推送；YouTube 页顶部显示「yt-dlp 版本（内置/独立更新）」与「更新 yt-dlp」按钮。`main.spec` 加入 `yt_dlp` hidden import，自检新增「yt-dlp bundled」项。
 - 测试：`tests/test_ytdlp_runtime.py`（内置版本、Release 资产/校验和解析、校验和通过后安装并优先、版本相同不下载、校验和不匹配保留旧状态、旧独立版本不遮挡新内置版本）；`tests/test_youtube.py` 新增直接链接、非法输入、独立 CLI 解析/取消、桥接状态与更新、桥接直接链接下载；`scripts/check-youtube-js.mjs` 重写为无播放器检查（卡片字段、卡片/按钮下载、直接链接、空链接拒绝、yt-dlp 更新、收藏与导出导入）。实机验证：以真实 yt-dlp 模块和独立 `yt-dlp_macos` 对本地 HTTP 小视频跑通 `_cli_args` 的打印/进度标记与落盘；在临时目录实际下载官方 `yt-dlp_macos`（37.9 MB）并通过 SHA-256 校验后启用。未在真实 pywebview 窗口里点击新界面，需要安装后由星确认。
+
+## 2026-12-31 · 修复打包版缺 ffmpeg 导致 YouTube 下载失败（v3.50.1）
+
+- 症状：下载任意 YouTube 视频提示 `[youtube] kEHDmOgNRFM: Requested format is not available. Use --list-formats for a list of available formats`。
+- 根因：本地 arm64 构建所用的 `.venv` 缺少 `imageio-ffmpeg`，打包后的应用 `find_ffmpeg()` 只能查 PATH；从 Finder 启动时 PATH 里没有 Homebrew，应用找不到 ffmpeg，退回 `best[ext=mp4]/best`。yt-dlp 当前对 YouTube 返回的格式里没有音视频合一的 MP4（无 JS 运行时或部分客户端下连 format 18 都没有），于是格式选择直接失败。用 `PATH=/usr/bin:/bin` 下 `yt-dlp --skip-download -f` 复现了同样的报错。
+- 改动：`find_ffmpeg()` 先找 `imageio_ffmpeg` 的静态二进制并确认文件存在，再查 PATH，最后查 `/opt/homebrew/bin/ffmpeg`、`/usr/local/bin/ffmpeg`、`/usr/bin/ffmpeg` 与 Windows 常见路径；无 ffmpeg 时的格式选择器只挑同时带 `acodec` 与 `vcodec` 的格式；`_download_error()` 把「Requested format is not available」在缺 ffmpeg 时翻成中文说明，有 ffmpeg 时提示更新 yt-dlp；CLI 增加 `--ignore-config`。`main.py` 自检增加 `ffmpeg` 项（打包版必须能找到 ffmpeg 文件）。
+- 验证：安装 `imageio-ffmpeg 0.8.2` 后重跑本地 arm64 构建，自检 `ffmpeg` 指向应用包内 `imageio_ffmpeg/binaries/ffmpeg-macos-aarch64-v9.0`；在 `PATH=/usr/bin:/bin`（无 deno/node/系统 ffmpeg）下用真实 yt-dlp 模块下载 `kEHDmOgNRFM` 到临时目录成功（480p，5.9 MB，含合并阶段与最终 MP4）；`tests/test_youtube.py` 新增无 ffmpeg 格式选择器与错误文案用例，全量 pytest 与 ruff 通过。

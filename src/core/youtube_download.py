@@ -18,6 +18,7 @@ import queue
 import re
 import shutil
 import subprocess
+import sys
 import threading
 from collections.abc import Callable
 from pathlib import Path
@@ -39,16 +40,38 @@ _TITLE_PREFIX = "skyctitle:"
 
 
 def find_ffmpeg() -> str | None:
-    """imageio-ffmpeg 自带的静态二进制，找不到再看系统 PATH。"""
+    """imageio-ffmpeg 自带的静态二进制，找不到再看系统 PATH 与常见安装位置。
+
+    应用从 Finder / 开始菜单启动时 PATH 通常只有系统目录，Homebrew 的
+    ``/opt/homebrew/bin`` 不在里面；所以不能只靠 ``shutil.which``。
+    """
     try:
         import imageio_ffmpeg
 
         exe = imageio_ffmpeg.get_ffmpeg_exe()
-        if exe:
+        if exe and Path(exe).is_file():
             return str(exe)
     except Exception:  # noqa: BLE001 - 可选包，没装就退回系统 ffmpeg
         pass
-    return shutil.which("ffmpeg")
+    found = shutil.which("ffmpeg")
+    if found:
+        return found
+    candidates: list[str] = []
+    if sys.platform == "darwin":
+        candidates = [
+            "/opt/homebrew/bin/ffmpeg",
+            "/usr/local/bin/ffmpeg",
+            "/usr/bin/ffmpeg",
+        ]
+    elif os.name == "nt":
+        candidates = [
+            r"C:\ffmpeg\bin\ffmpeg.exe",
+            r"C:\Program Files\ffmpeg\bin\ffmpeg.exe",
+        ]
+    for candidate in candidates:
+        if Path(candidate).is_file():
+            return candidate
+    return None
 
 
 class _Cancelled(Exception):
@@ -67,7 +90,23 @@ def _format_string(quality: int, have_ffmpeg: bool) -> str:
                 f"bestvideo{height}[ext=mp4]+bestaudio[ext=m4a]/"
                 f"bestvideo{height}+bestaudio/"
                 f"best{height}[ext=mp4]/best{height}/best")
-    return f"best{height}[ext=mp4]/best{height}"
+    # 没有 ffmpeg 时只能挑音视频合一的文件。YouTube 现在常常只给分轨格式，
+    # 所以选择器要明确排除纯音频/纯视频，找不到时由 _download_error 给出能
+    # 看懂的原因，而不是把 yt-dlp 的英文「Requested format is not available」丢给用户。
+    return (f"best{height}[ext=mp4][acodec!=none][vcodec!=none]/"
+            f"best{height}[acodec!=none][vcodec!=none]/"
+            f"best[ext=mp4][acodec!=none][vcodec!=none]/"
+            f"best[acodec!=none][vcodec!=none]")
+
+
+def _download_error(message: str, ffmpeg: str | None) -> str:
+    """把「找不到格式」翻成用户能处理的中文说明。"""
+    lower = str(message or "").lower()
+    if "requested format is not available" not in lower:
+        return message
+    if not ffmpeg:
+        return "缺少 ffmpeg，无法合并 YouTube 的音视频；请重新安装应用或安装 ffmpeg"
+    return "没有找到可下载的视频格式，请先更新 yt-dlp 后再试"
 
 
 def _extract_video_id(value: str) -> str:
@@ -265,7 +304,7 @@ class YouTubeDownloader:
                 info = ydl.extract_info(target_url, download=True)
         except Exception as exc:  # noqa: BLE001 - 取消、网络失败都收在这
             cancelled = isinstance(exc, _Cancelled) or (cancel is not None and cancel.is_set())
-            message = "下载已取消" if cancelled else _clean_extract_error(exc)
+            message = "下载已取消" if cancelled else _download_error(_clean_extract_error(exc), ffmpeg)
             log.info("youtube download %s: %s", key, message)
             report({"status": "cancelled" if cancelled else "failed",
                     "video_id": key, "title": resolved_title, "message": message})
@@ -287,6 +326,7 @@ class YouTubeDownloader:
                   ffmpeg: str | None) -> list[str]:
         args = [
             executable,
+            "--ignore-config",
             "--no-playlist",
             "--no-warnings",
             "--newline",
@@ -421,7 +461,7 @@ class YouTubeDownloader:
             code = proc.returncode if proc.returncode is not None else 1
         if code != 0:
             detail = last_error or next((item for item in reversed(lines) if item.strip()), "")
-            message = _clean_extract_error(RuntimeError(detail or "yt-dlp 退出异常"))
+            message = _download_error(_clean_extract_error(RuntimeError(detail or "yt-dlp 退出异常")), ffmpeg)
             log.info("youtube download %s: %s", key, message)
             report({"status": "failed", "video_id": key, "title": resolved_title,
                     "message": message})

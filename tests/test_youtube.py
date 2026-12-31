@@ -806,6 +806,25 @@ def test_youtube_download_reports_progress_and_returns_the_path(monkeypatch, tmp
     assert options["noplaylist"] is True
 
 
+def test_youtube_format_without_ffmpeg_only_picks_muxed_formats():
+    from src.core.youtube_download import _format_string
+
+    fmt = _format_string(0, False)
+    assert "+" not in fmt
+    assert "acodec!=none" in fmt and "vcodec!=none" in fmt
+    limited = _format_string(720, False)
+    assert "height<=720" in limited
+
+
+def test_youtube_format_unavailable_without_ffmpeg_explains_the_missing_tool():
+    from src.core.youtube_download import _download_error
+
+    raw = "Requested format is not available. Use --list-formats for a list of available formats"
+    assert "ffmpeg" in _download_error(raw, None)
+    assert "yt-dlp" in _download_error(raw, "/usr/bin/ffmpeg")
+    assert _download_error("视频不可用", None) == "视频不可用"
+
+
 def test_youtube_download_without_ffmpeg_falls_back_to_a_single_file(monkeypatch, tmp_path):
     import yt_dlp
 

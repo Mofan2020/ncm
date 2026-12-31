@@ -316,6 +316,16 @@ def _run_self_test(report_path: str | None = None) -> int:
 
     checks.append(("downloader", MAX_CONCURRENT == 3, f"max_concurrent={MAX_CONCURRENT}"))
 
+    # 打包版必须能自己找到 ffmpeg：YouTube 只给分轨视频，缺了它下载会直接失败。
+    try:
+        from src.core.youtube_download import find_ffmpeg
+
+        ffmpeg_path = find_ffmpeg()
+        checks.append(("ffmpeg", bool(ffmpeg_path) and Path(ffmpeg_path).is_file(),
+                       ffmpeg_path or "not found"))
+    except Exception as exc:  # pragma: no cover - defensive
+        checks.append(("ffmpeg", False, f"{type(exc).__name__}: {exc}"))
+
     # 打包版要自带一份 yt-dlp：用户可以不升级应用，单独更新外面的可执行文件，
     # 但没更新过的时候 YouTube 下载必须开箱可用。
     try:
