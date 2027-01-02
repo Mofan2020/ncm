@@ -1,5 +1,8 @@
 # SkycMedia
 
+> **SkycMedia 已于 2027-01-02 停止开发。** 已发布的版本和源码保留，不再有新功能与修复。
+> 后继项目是 [SkycMedia2](https://github.com/Mofan2020/SkycMedia2)，改用 SwiftUI 原生实现，最低支持 macOS 26。
+
 ![Python](https://img.shields.io/badge/Python-3.9%2B-blue.svg)
 ![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20macOS-green.svg)
 ![License](https://img.shields.io/badge/License-MIT-yellow.svg)
